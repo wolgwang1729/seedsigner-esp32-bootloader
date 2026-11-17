@@ -77,7 +77,10 @@ need_idf() {
             "${IDF_PATH:-__none__}/export.sh" \
             "$HOME/esp/esp-idf-v5.5/export.sh" \
             "$HOME/esp/esp-idf/export.sh"; do
-            [ -f "$candidate" ] && { . "$candidate" >/dev/null 2>&1 || true; break; }
+            if [ -f "$candidate" ]; then
+                . "$candidate" >/dev/null 2>&1 || true
+                break
+            fi
         done
     fi
     command -v idf.py >/dev/null 2>&1 || die "idf.py not found — source ESP-IDF export.sh first"
@@ -96,7 +99,9 @@ prep_scratch() {
              partitions_esp32p4.csv sdkconfig.defaults sdkconfig.defaults.esp32s3 \
              sdkconfig.defaults.esp32p4 secure_boot_signing_key.pem \
              payload_signing_key.pem; do
-        [ -e "$REPO_ROOT/$f" ] && cp -r "$REPO_ROOT/$f" "$SCRATCH/"
+        if [ -e "$REPO_ROOT/$f" ]; then
+            cp -r "$REPO_ROOT/$f" "$SCRATCH/"
+        fi
     done
 }
 
