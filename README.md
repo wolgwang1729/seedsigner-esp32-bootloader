@@ -193,16 +193,19 @@ To flash without rebuilding: `bash run.sh --target <target> flash`
 
 ## Emulator test — full boot chain, no hardware (`tools/emu/`)
 
-`tools/emu/run_emu_ci.sh` builds a scratch copy of this repo with the
-emulation-only overlay `emu-flash-payload.patch` (signed bundle served from raw
-flash instead of the SD card, which esp-emu does not model), signs
-`PAYLOAD_BIN`, merges a flash image, boots it in
-[esp-emu](https://github.com/espressif/esp-emulator), injects CR-terminated
-MicroPython commands and checks the loader-signature/banner/REPL markers. The
-repo itself is never modified.
+`tools/emu/run_emu_ci.sh` builds a scratch copy of this repo (loader source
+unmodified), signs `PAYLOAD_BIN`, writes it to a FAT32 SD-card image at
+`/sdcard/seedsigner_<target>.bin` — the exact path the loader opens — merges a
+flash image containing only bootloader + partition table + signed loader, and
+boots it in [esp-emu](https://github.com/espressif/esp-emulator) **1.1.0+** with
+`--sd card.img`. This exercises the real SDMMC/SDSPI mount → read → unmount
+security path (no flash-resident stub). It then injects CR-terminated
+MicroPython commands and checks the SD-mount / loader-signature / banner / REPL
+markers. The repo itself is never modified.
 
 ```bash
-# one-shot local run (esp-emu >= 0.49 on PATH; ESP-IDF export sourced)
+# one-shot local run (esp-emu >= 1.1.0 on PATH; ESP-IDF export sourced;
+# mtools + dosfstools installed for mkfs.vfat/mcopy)
 PAYLOAD_BIN=build/<BOARD>/micropython.bin tools/emu/run_emu_ci.sh all s3
 
 # ESP32-P4 uses the rev-1.3 route matching the physical boards (rev0 ROM ELF +
@@ -213,8 +216,11 @@ PAYLOAD_BIN=build/<BOARD>/micropython.bin tools/emu/run_emu_ci.sh all p4
 ```
 
 `build`, `run`, and `all` can be split across steps/containers via `SCRATCH`
-(the merged image `SCRATCH/emu_<t>.bin` and log `SCRATCH/emu_<t>.log` land
-there). CI runs the same script in the `emulator-repl` job of
+(the merged image `SCRATCH/emu_<t>.bin`, card image `SCRATCH/card_<t>.img`, and
+log `SCRATCH/emu_<t>.log` land there). `EMU_SD_MODE=auto` selects SDSPI on S3
+(CS = GPIO 12, matching the loader's primary path) and native SDMMC on P4;
+override with `EMU_SD_MODE=sdmmc|sdspi` to test the other path. CI runs the same
+script in the `emulator-repl` job of
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for both targets.
 
 ## Repository layout

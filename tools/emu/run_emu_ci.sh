@@ -3,18 +3,19 @@
 # run_emu_ci.sh — full stateless boot chain on esp-emu, down to a live
 # MicroPython REPL, checked headlessly (CI variant of Phase_21's run_emu.sh).
 #
-# esp-emu models no SD card, so the signed Specter bundle rides in raw flash at
-# 0x13FF00 via the emulation-only overlay `emu-flash-payload.patch` applied to
-# a scratch copy of this repo (the repo itself is never modified). The scratch
-# image is then booted in esp-emu, CR-terminated MicroPython commands are
-# injected into the REPL, and `check_repl.py` fails the run unless every
-# expected UART marker (loader signature check, MicroPython banner, evaluated
-# command output) is present in the log.
+# esp-emu 1.1.0+ models an SD card, so the loader runs *unmodified*: `build`
+# signs PAYLOAD_BIN, drops it into a FAT32 card image as /sdcard/<platform>.bin,
+# and merges only the bootloader + partition table + signed loader into the
+# flash image. `run` boots with `--sd FILE`, injects CR-terminated MicroPython
+# commands into the REPL, and `check_repl.py` fails the run unless every
+# expected UART marker (SD mount/read, loader signature check, MicroPython
+# banner, evaluated command output) is present in the log. The repo itself is
+# never modified.
 #
 # Usage:
-#   tools/emu/run_emu_ci.sh build s3|p4    # builds + signs + merges (idf.py,
-#                                          # esptool, ecdsa/bech32 required)
-#   tools/emu/run_emu_ci.sh run   s3|p4    # boots the merged image (esp-emu
+#   tools/emu/run_emu_ci.sh build s3|p4    # builds + signs + makes card image
+#                                          # (idf.py, esptool, mtools, ecdsa/bech32)
+#   tools/emu/run_emu_ci.sh run   s3|p4    # boots the image with --sd (esp-emu
 #                                          # on PATH) and checks the REPL
 #   tools/emu/run_emu_ci.sh all   s3|p4    # build + run locally
 #
@@ -31,8 +32,13 @@
 #   PAYLOAD_BIN  raw ESP image to sign & boot (required for build/all)
 #   P4_REV0_ROM  esp32p4_rev0_rom.elf (required for p4 run/all; build does not
 #                need it)
-#   EMU_TIMEOUT  esp-emu --timeout value (default 900s; --exit-on normally
-#                ends the run much earlier)
+#   EMU_TIMEOUT  esp-emu --timeout value (default 1500s; the full run includes
+#                the anti-phishing flash fill, so it is much slower than the
+#                old overlay that skipped it; --exit-on normally ends early)
+#   EMU_CARD_SIZE_MB  size of the FAT32 SD-card image (default 64 MiB)
+#   EMU_SD_MODE       auto (default: s3 -> SDSPI cs=12, p4 -> SDMMC slot),
+#                     sdspi or sdmmc
+#   EMU_SD_CS         SDSPI chip-select GPIO when sdspi mode is used (default 12)
 #   EMU_INJECT / EMU_INJECT_TRIGGER / EMU_EXIT_ON  REPL probe overrides
 # ==============================================================================
 set -euo pipefail
@@ -40,8 +46,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 SCRATCH="${SCRATCH:-/tmp/emu_ci}"
-EMU_TIMEOUT="${EMU_TIMEOUT:-900s}"
-EMU_BUNDLE_OFF=0x13FF00   # Specter header; ESP image lands at 0x140000 (64K-aligned)
+EMU_TIMEOUT="${EMU_TIMEOUT:-1500s}"
+EMU_CARD_SIZE_MB="${EMU_CARD_SIZE_MB:-64}"
+EMU_SD_MODE="${EMU_SD_MODE:-auto}"
+EMU_SD_CS="${EMU_SD_CS:-12}"
 
 # Injected REPL probe. The markers ('SYS esp32', 'CI-REPL 4') only appear after
 # MicroPython *evaluates* the lines: the echoed input text does not contain
@@ -75,8 +83,13 @@ need_idf() {
     command -v idf.py >/dev/null 2>&1 || die "idf.py not found — source ESP-IDF export.sh first"
 }
 
+need_mtools() {
+    command -v mkfs.vfat >/dev/null 2>&1 || die "mkfs.vfat not found — install dosfstools"
+    command -v mcopy >/dev/null 2>&1 || die "mcopy not found — install mtools"
+}
+
 prep_scratch() {
-    log "scratch copy: $REPO_ROOT -> $SCRATCH (repo itself untouched)"
+    log "scratch copy: $REPO_ROOT -> $SCRATCH (repo itself untouched, loader unmodified)"
     rm -rf "$SCRATCH"; mkdir -p "$SCRATCH"
     local f
     for f in main components keys tools CMakeLists.txt partitions_esp32s3.csv \
@@ -85,8 +98,6 @@ prep_scratch() {
              payload_signing_key.pem; do
         [ -e "$REPO_ROOT/$f" ] && cp -r "$REPO_ROOT/$f" "$SCRATCH/"
     done
-    patch -d "$SCRATCH" -p1 < "$SCRIPT_DIR/emu-flash-payload.patch" \
-        || die "overlay patch failed to apply (loader source drifted?)"
 }
 
 ensure_keys() {
@@ -112,6 +123,7 @@ build_target() {
     [ -n "${PAYLOAD_BIN:-}" ] || die "Set PAYLOAD_BIN=<raw ESP image>"
     [ -f "$PAYLOAD_BIN" ] || die "Missing PAYLOAD_BIN: $PAYLOAD_BIN"
     need_idf
+    need_mtools
     prep_scratch
     # E8: call_start_cpu0-path payloads need the 32-byte image-header staging
     # (dropped in 354e0bf, restored upstream in 0361736).
@@ -120,25 +132,33 @@ build_target() {
     ensure_keys
 
     local B="$SCRATCH/build-$t"
-    export EMU_FLASH_PAYLOAD=1   # CMake hook: bundle from flash, skip anti-phish fill
-    log "building loader for $idf (EMU_FLASH_PAYLOAD overlay) ..."
+    log "building unmodified loader for $idf (real SD-card mount/read path) ..."
     idf.py -C "$SCRATCH" -B "$B" -D IDF_TARGET="$idf" -D "SDKCONFIG=$B/sdkconfig" \
         -D "SDKCONFIG_DEFAULTS=$SCRATCH/sdkconfig.defaults;$SCRATCH/sdkconfig.defaults.$idf" \
         reconfigure
     idf.py -C "$SCRATCH" -B "$B" build
 
+    local bundle="$SCRATCH/bundle_$t.bin"
     log "signing payload: $(basename "$PAYLOAD_BIN")"
     python3 "$SCRATCH/tools/generate_signed_payload.py" --platform "$platform" \
         --profile test --key "$SCRATCH/payload_signing_key.pem" \
-        "$PAYLOAD_BIN" "$SCRATCH/bundle_$t.bin"
+        "$PAYLOAD_BIN" "$bundle"
 
-    log "merging flash image (bundle @ $EMU_BUNDLE_OFF) ..."
+    # FAT32 card image with the bundle at /sdcard/<platform>.bin — the exact
+    # path the loader opens. mkfs.vfat (not mformat) writes a valid total-sector
+    # count in the BPB, which IDF's FATFS requires to mount the volume.
+    local card="$SCRATCH/card_$t.img"
+    log "preparing FAT32 SD card ($EMU_CARD_SIZE_MB MiB) with /$platform.bin ..."
+    truncate -s "${EMU_CARD_SIZE_MB}M" "$card"
+    mkfs.vfat -F 32 "$card" >/dev/null
+    mcopy -i "$card" "$bundle" "::$platform.bin"
+
+    log "merging flash image (bootloader + partition table + signed loader) ..."
     python3 -m esptool --chip "$idf" merge_bin -o "$SCRATCH/emu_$t.bin" \
         --flash_mode keep --flash_freq keep --flash_size keep \
         "$bl" "$B/bootloader/bootloader.bin" \
         "$pt" "$B/partition_table/partition-table.bin" \
-        "$ld" "$B/seedsigner_secure_loader.bin" \
-        "$EMU_BUNDLE_OFF" "$SCRATCH/bundle_$t.bin"
+        "$ld" "$B/seedsigner_secure_loader.bin"
 
     if [ "$t" = "p4" ]; then
         # Fresh rev-1.3 virtual-eFuse blob = clean first-burn (esp-emu saves
@@ -146,7 +166,7 @@ build_target() {
         python3 "$SCRIPT_DIR/make-efuse.py" --chip esp32p4 --chip-rev 1.3 \
             -o "$SCRATCH/efuse_p4_rev1.3.bin"
     fi
-    log "merged image ready: $SCRATCH/emu_$t.bin"
+    log "merged image + SD card ready: $SCRATCH/emu_$t.bin, $card"
 }
 
 run_target() {
@@ -154,10 +174,19 @@ run_target() {
     command -v esp-emu >/dev/null 2>&1 || die "esp-emu not found on PATH"
     local fw="$SCRATCH/emu_$t.bin"
     [ -f "$fw" ] || die "missing $fw — run 'build $t' first"
+    local card="$SCRATCH/card_$t.img"
+    [ -f "$card" ] || die "missing $card — run 'build $t' first"
     local logf="$SCRATCH/emu_$t.log"
 
+    # auto: S3's primary path is SDSPI (CS=GPIO 12); P4 uses native 4-bit SDMMC.
+    local sd_spec="$card"
+    if [ "$EMU_SD_MODE" = "sdspi" ] || \
+       { [ "$EMU_SD_MODE" = "auto" ] && [ "$t" = "s3" ]; }; then
+        sd_spec+=",cs=$EMU_SD_CS"
+    fi
+
     local -a args=(--chip "$idf" --firmware "$fw" --psram-size "$psram"
-                   --timeout "$EMU_TIMEOUT"
+                   --timeout "$EMU_TIMEOUT" --sd "$sd_spec"
                    --inject "$EMU_INJECT" --inject-on "$EMU_INJECT_TRIGGER"
                    --exit-on "$EMU_EXIT_ON")
     if [ "$t" = "p4" ]; then
@@ -167,7 +196,7 @@ run_target() {
         args+=(--rom "$P4_REV0_ROM" --efuse "$SCRATCH/efuse_p4_rev1.3.bin")
     fi
 
-    log "booting $fw (timeout $EMU_TIMEOUT, exit-on '$EMU_EXIT_ON') ..."
+    log "booting $fw with SD card '$sd_spec' (timeout $EMU_TIMEOUT, exit-on '$EMU_EXIT_ON') ..."
     local rc
     set +e
     esp-emu "${args[@]}" 2>&1 | tee "$logf"
@@ -175,10 +204,14 @@ run_target() {
     set -e
     log "esp-emu exit code: $rc (log: $logf)"
 
-    # The banner's version text varies with build provenance: a fresh CI
-    # builder checkout has no git tags, so it reads "MicroPython <hash> ..."
-    # rather than "MicroPython v1.27.0-...". Match only the stable prefix.
+    # The SD markers prove the bundle really came from the emulated card (the
+    # mount/read/unmount security path), not a flash-resident stub. The banner's
+    # version text varies with build provenance: a fresh CI builder checkout
+    # has no git tags, so it reads "MicroPython <hash> ..." rather than
+    # "MicroPython v1.27.0-...". Match only the stable prefix.
     python3 "$SCRIPT_DIR/check_repl.py" "$logf" \
+        "SD card mounted" \
+        "bytes from /sdcard/" \
         "Signature verification PASSED!" \
         "MicroPython " \
         "$EMU_EXIT_ON" \
