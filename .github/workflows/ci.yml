@@ -180,10 +180,37 @@ jobs:
           P4_REV0_ROM: ${{ github.workspace }}/rom-elfs/esp32p4_rev0_rom.elf
         run: tools/emu/run_emu_ci.sh run ${{ matrix.emu_target }}
 
+      - name: Install adversarial-matrix host deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mtools dosfstools
+          python3 -m pip install -q ecdsa bech32 \
+            || python3 -m pip install -q --break-system-packages ecdsa bech32
+
+      - name: Adversarial SD-bundle matrix (${{ matrix.target }})
+        env:
+          SCRATCH: ${{ github.workspace }}/emu-scratch
+          P4_REV0_ROM: ${{ github.workspace }}/rom-elfs/esp32p4_rev0_rom.elf
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "${{ matrix.emu_target }}" = "p4" ]; then
+            extra+=(--p4-rom "$P4_REV0_ROM")
+          fi
+          python3 tools/emu/tamper_matrix.py \
+            --target "${{ matrix.emu_target }}" \
+            --flash "$SCRATCH/emu_${{ matrix.emu_target }}.bin" \
+            --bundle "$SCRATCH/bundle_${{ matrix.emu_target }}.bin" \
+            --repo "$SCRATCH" \
+            --out "$SCRATCH/tamper" \
+            "${extra[@]}"
+
       - name: Upload emulator log (${{ matrix.target }})
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: emulator-log-${{ matrix.target }}
-          path: emu-scratch/emu_*.log
+          path: |
+            emu-scratch/emu_*.log
+            emu-scratch/tamper/*.log
+            emu-scratch/tamper/report.json
           if-no-files-found: ignore

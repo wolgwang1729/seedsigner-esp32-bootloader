@@ -223,6 +223,47 @@ override with `EMU_SD_MODE=sdmmc|sdspi` to test the other path. CI runs the same
 script in the `emulator-repl` job of
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for both targets.
 
+## Adversarial bundle matrix — fail-closed proof, no hardware
+
+The happy-path emulator run above proves a good bundle boots. The matrix proves
+the other half of the security claim: **every malformed or hostile bundle is
+rejected before the jump**. `tools/emu/tamper_matrix.py` writes one crafted file
+at a time to a real FAT32 card image, boots the unmodified loader with
+`--sd`, and asserts both the expected UART halt message and the absence of the
+payload hand-off (`Ready to boot payload`, MicroPython).
+
+```bash
+# artifacts from: PAYLOAD_BIN=... tools/emu/run_emu_ci.sh build s3
+tools/emu/tamper_matrix.py --target s3 \
+    --flash  $SCRATCH/emu_s3.bin \
+    --bundle $SCRATCH/bundle_s3.bin \
+    --repo   $SCRATCH --out $SCRATCH/tamper
+
+# P4 (rev-1.3 virtual-eFuse route; a fresh blob is generated per case)
+tools/emu/tamper_matrix.py --target p4 --p4-rom esp32p4_rev0_rom.elf \
+    --flash $SCRATCH/emu_p4.bin --bundle $SCRATCH/bundle_p4.bin \
+    --repo $SCRATCH --out $SCRATCH/tamper
+```
+
+19 cases cover the whole pre-jump surface:
+
+| Group | Cases |
+|---|---|
+| Storage | missing file, empty file, > 8 MiB file, 16-byte file, raw ESP image |
+| Header | bad magic, struct-CRC mismatch, `pl_size=0`, out-of-bounds size, truncated main payload |
+| Policy | validly signed bundle for the other target, validly signed `pl_ver=0` downgrade |
+| Crypto | payload byte flip, signature byte flip |
+| Structure | missing / corrupted / truncated signature section, oversized signature payload |
+
+The matrix stops at the point where a bundle is accepted for hand-off; a
+validly signed but malformed *ESP image* is covered by the host parser tests in
+[`host_test/tests/test_esp_image.cpp`](host_test/tests/test_esp_image.cpp)
+(running those through emu would pay the full anti-phishing fill per case).
+Each case leaves a UART log plus `report.json` in `--out`; CI runs the matrix
+for both targets after the REPL gate. See
+[`docs/tamper_matrix.md`](docs/tamper_matrix.md) for the case-to-branch map and
+extension notes.
+
 ## Repository layout
 
 See [`docs/code_structure.md`](docs/code_structure.md) for the module map and
