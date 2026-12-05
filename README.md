@@ -245,11 +245,11 @@ tools/emu/tamper_matrix.py --target p4 --p4-rom esp32p4_rev0_rom.elf \
     --repo $SCRATCH --out $SCRATCH/tamper
 ```
 
-19 cases cover the whole pre-jump surface:
+20 cases cover the whole pre-jump surface:
 
 | Group | Cases |
 |---|---|
-| Storage | missing file, empty file, > 8 MiB file, 16-byte file, raw ESP image |
+| Storage | missing file, empty file, > 8 MiB file, 1-byte file, 16-byte file, raw ESP image |
 | Header | bad magic, struct-CRC mismatch, `pl_size=0`, out-of-bounds size, truncated main payload |
 | Policy | validly signed bundle for the other target, validly signed `pl_ver=0` downgrade |
 | Crypto | payload byte flip, signature byte flip |

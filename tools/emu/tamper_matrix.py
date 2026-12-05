@@ -177,6 +177,9 @@ def build_cases() -> list:
     def tiny(ctx):
         return b"\x00" * 16
 
+    def one_byte(ctx):
+        return b"\x00"
+
     def raw_image(ctx):
         return ctx.payload
 
@@ -231,8 +234,10 @@ def build_cases() -> list:
              "zero-byte bundle is rejected before allocation", empty),
         Case("storage-oversize", "Invalid firmware size",
              "bundle above MAX_FIRMWARE_SIZE (8 MiB) is rejected", oversize),
-        Case("storage-tiny", "No Specter section header",
-             "16-byte file cannot carry a section header", tiny),
+        Case("storage-1byte", "Bundle too small",
+             "1-byte file cannot hold a 4-byte magic value", one_byte),
+        Case("storage-tiny", "Bundle too small",
+             "16-byte file is shorter than a section header", tiny),
         Case("storage-raw-image", "raw images are not accepted",
              "raw ESP image instead of a Specter bundle", raw_image),
         Case("hdr-magic", "No Specter section header",

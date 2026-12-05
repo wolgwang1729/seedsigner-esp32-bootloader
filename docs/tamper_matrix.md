@@ -24,7 +24,8 @@ first-burn behaviour is identical to a clean board. No loader source is patched.
 | `storage-missing` | card without the bundle | `stat()` fails (`storage_*.c`) | `not found. Halting.` |
 | `storage-empty` | 0-byte file | `st_size == 0` | `Invalid firmware size: 0` |
 | `storage-oversize` | 8 MiB + 1 byte | `st_size > MAX_FIRMWARE_SIZE` | `Invalid firmware size` |
-| `storage-tiny` | 16 zero bytes | `main_hdr->magic` mismatch | `No Specter section header` |
+| `storage-1byte` | 1 zero byte | `bundle_validate_min_size()` | `Bundle too small` |
+| `storage-tiny` | 16 zero bytes | `bundle_validate_min_size()` | `Bundle too small` |
 | `storage-raw-image` | raw ESP image | no `SECT` magic | `raw images are not accepted` |
 | `hdr-magic` | main magic flipped | `magic != BL_SECT_MAGIC` | `No Specter section header` |
 | `hdr-struct-crc` | struct CRC flipped | `blsect_validate_header()` | `Invalid Specter section header` |
