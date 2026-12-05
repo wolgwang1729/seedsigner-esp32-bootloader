@@ -28,6 +28,11 @@ extern "C" {
 // blsect_hash_over_flash + OOB sig_hdr deref).
 esp_err_t bundle_validate_main_size(uint32_t main_pl_size, size_t fw_size);
 
+// Validate that the loaded file can hold a section header before main.c
+// dereferences it. A 1-3 byte file otherwise causes an OOB read of
+// main_hdr->magic (the allocator only guarantees st_size bytes).
+esp_err_t bundle_validate_min_size(size_t fw_size);
+
 // Locate + validate the signature section that immediately follows the main
 // payload. On success returns ESP_OK and sets *out_sig_hdr. Rejects a
 // truncated sig header or a sig payload extending past bundle_end.

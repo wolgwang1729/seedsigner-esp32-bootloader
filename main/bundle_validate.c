@@ -8,6 +8,13 @@ esp_err_t bundle_validate_main_size(uint32_t main_pl_size, size_t fw_size) {
   return ESP_OK;
 }
 
+esp_err_t bundle_validate_min_size(size_t fw_size) {
+  if (fw_size < sizeof(bl_section_t)) {
+    return ESP_ERR_INVALID_SIZE;
+  }
+  return ESP_OK;
+}
+
 esp_err_t bundle_validate_sig_section(const uint8_t *psram_buf, size_t fw_size,
                                        uint32_t main_pl_size,
                                        const bl_section_t **out_sig_hdr) {

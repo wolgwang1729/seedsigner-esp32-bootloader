@@ -78,6 +78,18 @@ void app_main(void)
     // ----------------------------------------------------------------
     // Step 2.5: Specter secure app loader — verify the payload signature
     // ----------------------------------------------------------------
+    // The SD reader accepts any non-zero size up to MAX_FIRMWARE_SIZE, but
+    // main_hdr->magic below reads sizeof(bl_section_t) bytes. Reject a file
+    // that cannot even hold one section header *before* the dereference:
+    // heap_caps_aligned_alloc only guarantees st_size bytes, so a 1-3 byte
+    // file would otherwise be an out-of-bounds read.
+    if (bundle_validate_min_size(fw_size) != ESP_OK) {
+        ESP_LOGE(TAG, "Bundle too small (%lu bytes, need at least %u). Halting.",
+                 (unsigned long)fw_size, (unsigned)sizeof(bl_section_t));
+        memzero(psram_buf, fw_size);
+        while (1) vTaskDelay(1000 / portTICK_PERIOD_MS);
+    }
+
     uint32_t payload_offset = 0;
     bl_section_t *main_hdr = (bl_section_t *)psram_buf;
     if (main_hdr->magic == BL_SECT_MAGIC) {

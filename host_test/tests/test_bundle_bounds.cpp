@@ -41,6 +41,21 @@ TEST_CASE("bundle_validate_main_size") {
   }
 }
 
+TEST_CASE("bundle_validate_min_size") {
+  SECTION("one section header passes") {
+    REQUIRE(bundle_validate_min_size(sizeof(bl_section_t)) == ESP_OK);
+  }
+  SECTION("one byte short fails") {
+    REQUIRE(bundle_validate_min_size(sizeof(bl_section_t) - 1) ==
+            ESP_ERR_INVALID_SIZE);
+  }
+  SECTION("tiny files fail before main_hdr deref") {
+    REQUIRE(bundle_validate_min_size(1) == ESP_ERR_INVALID_SIZE);
+    REQUIRE(bundle_validate_min_size(3) == ESP_ERR_INVALID_SIZE);
+    REQUIRE(bundle_validate_min_size(0) == ESP_ERR_INVALID_SIZE);
+  }
+}
+
 TEST_CASE("bundle_validate_sig_section") {
   SECTION("valid bundle") {
     const uint32_t main_pl = 64;
