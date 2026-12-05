@@ -417,3 +417,20 @@ All six eFuse key blocks (KEY0-KEY5) are allocated by this plan. Zero spare.
 The recommendation is to keep one SBV2 rotation slot in reserve rather than
 filling all three.
 
+
+---
+
+## 7. Automated attack replay (no hardware)
+
+The scenarios above were originally verified by hand on silicon or in host
+unit tests. `tools/emu/tamper_matrix.py` now replays the SD-bundle half of this
+analysis on every CI run: 20 crafted bundles (storage limits, header/bounds,
+platform and downgrade policy, payload/signature tampering) are booted through
+the unmodified loader on a real emulated FAT32 card, and each must halt with its
+expected UART message before `Ready to boot payload`.
+
+That campaign surfaced one gap not covered by the scenarios above: a 1-3 byte
+bundle caused an out-of-bounds read of `main_hdr->magic` before any size check.
+It was fail-closed by luck, not design. `bundle_validate_min_size()` now rejects
+sub-header files (`Bundle too small`) and the case is regression-tested both
+host-side and in the emulator. See `docs/tamper_matrix.md`.
