@@ -35,7 +35,7 @@ eFuse-secured Secure Boot V2
 | `components/specter_crypto/` | Specter secure-app-loader component: `bl_section` (bundle format), `bl_signature` (secp256k1 multisig), secp256k1 tree. |
 | `uploader/` | RAM-only dev app (`seedsigner_sd_uploader.bin`, `load_ram`): SSDU v1 UART service that streams files to the SD card — same slot/pins as the loader, atomic `.part` + double SHA-256 publish. Never touches flash/eFuses. |
 | `tools/` | `generate_vendor_key.py`, `generate_signed_payload.py`, `package_firmware.py`, `sd_upload.py` (SSDU host client: `load_ram` + BEGIN/WRITE/COMMIT). |
-| `pytest_seedsigner_bootloader_p4_stateless_os.py` | Integration test, drives the full boot over serial (`test.sh`). |
+| `tools/emu/run_emu_ci.sh` + `tools/emu/tamper_matrix.py` | Emulator REPL gate + 58-case adversarial SD-bundle matrix (no hardware). |
 
 ## Data flow
 

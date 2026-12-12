@@ -42,4 +42,5 @@ make -C host_test test-s3   # ESP32-S3 windows + JMP-zone checks
 Upstream `test_bootloader_checks.cpp` / `test_esp32p4_*.cpp` /
 `test_bl_kats.cpp` need `core/bootloader.c` / `bl_kats.c` / ESP32-P4
 journal+trailer code, which this stateless loader does not compile —
-covered instead by `test_esp_image` / `test_bundle_bounds` / target pytest.
+covered instead by `test_esp_image` / `test_bundle_bounds` and the emulator
+matrix (`tools/emu/tamper_matrix.py`).

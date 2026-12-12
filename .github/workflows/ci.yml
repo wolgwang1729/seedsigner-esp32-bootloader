@@ -30,11 +30,9 @@ jobs:
           - target: esp32p4
             board: WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43
             platform: seedsigner_esp32p4
-            test_script: pytest_seedsigner_bootloader_p4_stateless_os.py
           - target: esp32s3
             board: WAVESHARE_ESP32_S3_TOUCH_LCD_35B
             platform: seedsigner_esp32s3
-            test_script: pytest_seedsigner_bootloader_esp32s3_stateless_os.py
 
     steps:
       - name: Checkout Bootloader
@@ -71,7 +69,7 @@ jobs:
         run: |
           docker run --rm -v ${{ github.workspace }}:/workspace -w /workspace/bootloader espressif/idf:v5.5.1 bash -c "
             . \$IDF_PATH/export.sh &&
-            pip install ecdsa bech32 pytest pytest-embedded pytest-embedded-idf pytest-embedded-serial &&
+            pip install ecdsa bech32 &&
             
             echo 'Generating Keys...' &&
             espsecure.py generate_signing_key --version 2 secure_boot_signing_key.pem &&
@@ -97,17 +95,6 @@ jobs:
             bootloader/build/partition_table/partition-table.bin
             bootloader/build/seedsigner_secure_loader.bin
             bootloader/${{ matrix.platform }}.bin
-
-      - name: Run Hardware Tests (${{ matrix.target }})
-        continue-on-error: true
-        run: |
-          # Pytest requires a physical ESP32 device and the SD card payload.
-          # We map /dev/ttyACM0 to the container if it exists.
-          docker run --rm --device=/dev/ttyACM0 -v ${{ github.workspace }}:/workspace -w /workspace/bootloader espressif/idf:v5.5.1 bash -c "
-            . \$IDF_PATH/export.sh &&
-            pip install pytest pytest-embedded pytest-embedded-idf pytest-embedded-serial &&
-            pytest -s --embedded-services esp,idf --target ${{ matrix.target }} ${{ matrix.test_script }}
-          " || echo "Hardware tests skipped or failed due to missing ${{ matrix.target }} device / SD card."
 
   emulator-repl:
     name: Emulator REPL (${{ matrix.target }})
