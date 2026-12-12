@@ -96,12 +96,26 @@ jobs:
             bootloader/build/seedsigner_secure_loader.bin
             bootloader/${{ matrix.platform }}.bin
 
+      # The tamper matrix re-signs bundles with the test key compiled into
+      # the loader above, so the emulator job needs the matching private key.
+      # It is generated fresh in this job (test profile, this run only) and
+      # expires after a day; it signs nothing shipped.
+      - name: Upload test payload signing key (${{ matrix.target }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: payload-signing-key-${{ matrix.target }}
+          path: bootloader/payload_signing_key.pem
+          if-no-files-found: error
+          retention-days: 1
+
   emulator-repl:
     name: Emulator REPL (${{ matrix.target }})
     # Boots the full stateless chain (Secure Boot V2 -> loader -> signed bundle)
     # in esp-emu and proves the MicroPython REPL evaluates injected commands.
-    # Reuses the raw micropython.bin built by the job above (same run, same
-    # bytes); the emulation-only pieces live in tools/emu/.
+    # Reuses the bootloader/partition/loader bins and the signed bundle built
+    # by the job above (same run, same bytes): this job only merges them,
+    # builds the SD image and the P4 eFuse blob — it does NOT rebuild the
+    # loader. The emulation-only pieces live in tools/emu/.
     needs: build-and-test
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -111,20 +125,26 @@ jobs:
         include:
           - target: esp32p4
             emu_target: p4
-            board: WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43
+            platform: seedsigner_esp32p4
           - target: esp32s3
             emu_target: s3
-            board: WAVESHARE_ESP32_S3_TOUCH_LCD_35B
+            platform: seedsigner_esp32s3
 
     steps:
       - name: Checkout Bootloader
         uses: actions/checkout@v4
 
-      - name: Download MicroPython payload from the build job
+      - name: Download build artifacts from the build job
         uses: actions/download-artifact@v4
         with:
-          name: micropython-payload-${{ matrix.target }}
-          path: payload
+          name: complete-build-artifacts-${{ matrix.target }}
+          path: artifacts
+
+      - name: Download test payload signing key from the build job
+        uses: actions/download-artifact@v4
+        with:
+          name: payload-signing-key-${{ matrix.target }}
+          path: signing-key
 
       - name: Install esp-emu (pinned)
         run: |
@@ -144,34 +164,38 @@ jobs:
             https://github.com/espressif/esp-rom-elfs/releases/download/20241011/esp-rom-elfs-20241011.tar.gz
           tar -xzf /tmp/esp-rom-elfs.tar.gz -C rom-elfs
 
-      - name: Build loader + sign payload + merge emulator image (${{ matrix.target }})
+      # Host tools for assembling the emulator image and for the tamper
+      # matrix below (mtools/dosfstools for the SD images, esptool for
+      # merge_bin, ecdsa/bech32 for re-signing adversarial bundles).
+      - name: Install emulator image host deps
         run: |
-          IMG=$(find payload -name micropython.bin | head -1)
-          [ -n "$IMG" ] || { echo "micropython.bin not found in payload artifact"; exit 1; }
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
-            -e SCRATCH=/workspace/emu-scratch \
-            -e PAYLOAD_BIN="/workspace/$IMG" \
-            espressif/idf:v5.5.1 bash -c '
-              . $IDF_PATH/export.sh &&
-              (apt-get update -qq && apt-get install -y -qq mtools dosfstools) ||
-                (sudo apt-get update -qq && sudo apt-get install -y -qq mtools dosfstools) &&
-              pip install -q ecdsa bech32 &&
-              tools/emu/run_emu_ci.sh build ${{ matrix.emu_target }} &&
-              chmod -R a+rwX /workspace/emu-scratch
-            '
+          sudo apt-get update -qq && sudo apt-get install -y -qq mtools dosfstools
+          python3 -m pip install -q esptool ecdsa bech32 \
+            || python3 -m pip install -q --break-system-packages esptool ecdsa bech32
+
+      - name: Merge emulator image + SD card from build artifacts (${{ matrix.target }})
+        env:
+          SCRATCH: ${{ github.workspace }}/emu-scratch
+        run: |
+          set -euo pipefail
+          one() {
+            f=$(find "$1" -name "$2" -type f | head -n 1)
+            [ -n "$f" ] || { echo "$2 not found under $1 (incomplete build artifact?)"; exit 1; }
+            echo "$f"
+          }
+          BOOTLOADER_BIN="$(one artifacts bootloader.bin)"
+          PARTITION_BIN="$(one artifacts partition-table.bin)"
+          LOADER_BIN="$(one artifacts seedsigner_secure_loader.bin)"
+          BUNDLE_BIN="$(one artifacts ${{ matrix.platform }}.bin)"
+          SIGNING_KEY="$(one signing-key payload_signing_key.pem)"
+          export BOOTLOADER_BIN PARTITION_BIN LOADER_BIN BUNDLE_BIN SIGNING_KEY
+          tools/emu/run_emu_ci.sh assemble ${{ matrix.emu_target }}
 
       - name: Boot in esp-emu and check MicroPython REPL (${{ matrix.target }})
         env:
           SCRATCH: ${{ github.workspace }}/emu-scratch
           P4_REV0_ROM: ${{ github.workspace }}/rom-elfs/esp32p4_rev0_rom.elf
         run: tools/emu/run_emu_ci.sh run ${{ matrix.emu_target }}
-
-      - name: Install adversarial-matrix host deps
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq mtools dosfstools
-          python3 -m pip install -q ecdsa bech32 \
-            || python3 -m pip install -q --break-system-packages ecdsa bech32
 
       - name: Adversarial SD-bundle matrix (${{ matrix.target }})
         env:

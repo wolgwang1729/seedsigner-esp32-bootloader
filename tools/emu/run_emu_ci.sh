@@ -15,9 +15,16 @@
 # Usage:
 #   tools/emu/run_emu_ci.sh build s3|p4    # builds + signs + makes card image
 #                                          # (idf.py, esptool, mtools, ecdsa/bech32)
+#   tools/emu/run_emu_ci.sh assemble s3|p4 # merge + card image from pre-built
+#                                          # artifacts (no idf.py build, no keys)
 #   tools/emu/run_emu_ci.sh run   s3|p4    # boots the image with --sd (esp-emu
 #                                          # on PATH) and checks the REPL
 #   tools/emu/run_emu_ci.sh all   s3|p4    # build + run locally
+#
+# CI uses `assemble`: the build-and-test job already compiles the loader and
+# signs the bundle, so the emulator job downloads those artifacts and only
+# merges them + builds the SD image + writes the P4 eFuse blob. `build` is
+# kept for standalone/local use where no pre-built artifacts exist.
 #
 # P4 uses the rev-1.3 route that matches the physical boards: production-
 # defaults loader + `--rom` esp32p4_rev0_rom.elf + `--efuse` rev-1.3 blob.
@@ -30,6 +37,11 @@
 #                `build` wrote there, so the two must agree when split across
 #                steps/containers
 #   PAYLOAD_BIN  raw ESP image to sign & boot (required for build/all)
+#   BOOTLOADER_BIN / PARTITION_BIN / LOADER_BIN / BUNDLE_BIN
+#                pre-built artifacts to assemble (required for assemble;
+#                BUNDLE_BIN is the already-signed bundle). Optional
+#                SIGNING_KEY is copied into SCRATCH so tamper_matrix.py can
+#                re-sign cases with the key the loader was built against.
 #   P4_REV0_ROM  esp32p4_rev0_rom.elf (required for p4 run/all; build does not
 #                need it)
 #   EMU_TIMEOUT  esp-emu --timeout value (default 1500s; the full run includes
@@ -123,6 +135,69 @@ ensure_keys() {
     fi
 }
 
+# Copy the signed bundle into SCRATCH, build the FAT32 card image with it at
+# /<platform>.bin, merge bootloader+partition+loader into the flash image,
+# and (P4) write a fresh rev-1.3 eFuse blob. Shared by `build` (freshly
+# compiled/signed artifacts) and `assemble` (artifacts from the CI build job).
+assemble_artifacts() {
+    local t="$1" idf="$2" platform="$3" bl="$4" pt="$5" ld="$6"
+    local bootloader_bin="$7" partition_bin="$8" loader_bin="$9" bundle="${10}"
+
+    mkdir -p "$SCRATCH/tools"
+    cp "$SCRIPT_DIR/../generate_signed_payload.py" "$SCRATCH/tools/"
+    if [ -n "${SIGNING_KEY:-}" ]; then
+        [ -f "$SIGNING_KEY" ] || die "Missing SIGNING_KEY: $SIGNING_KEY"
+        if [ "$(readlink -f "$SIGNING_KEY")" != \
+             "$(readlink -f "$SCRATCH/payload_signing_key.pem")" ]; then
+            cp "$SIGNING_KEY" "$SCRATCH/payload_signing_key.pem"
+        fi
+    fi
+
+    local bundle_dest="$SCRATCH/bundle_$t.bin"
+    if [ "$(readlink -f "$bundle")" != "$(readlink -f "$bundle_dest")" ]; then
+        cp "$bundle" "$bundle_dest"
+    fi
+
+    # FAT32 card image with the bundle at /sdcard/<platform>.bin — the exact
+    # path the loader opens. mkfs.vfat (not mformat) writes a valid total-sector
+    # count in the BPB, which IDF's FATFS requires to mount the volume.
+    local card="$SCRATCH/card_$t.img"
+    log "preparing FAT32 SD card ($EMU_CARD_SIZE_MB MiB) with /$platform.bin ..."
+    truncate -s "${EMU_CARD_SIZE_MB}M" "$card"
+    mkfs.vfat -F 32 "$card" >/dev/null
+    mcopy -i "$card" "$bundle_dest" "::$platform.bin"
+
+    log "merging flash image (bootloader + partition table + signed loader) ..."
+    python3 -m esptool --chip "$idf" merge_bin -o "$SCRATCH/emu_$t.bin" \
+        --flash_mode keep --flash_freq keep --flash_size keep \
+        "$bl" "$bootloader_bin" \
+        "$pt" "$partition_bin" \
+        "$ld" "$loader_bin"
+
+    if [ "$t" = "p4" ]; then
+        # Fresh rev-1.3 virtual-eFuse blob = clean first-burn (esp-emu saves
+        # eFuse state back on exit, so never reuse a blob across runs).
+        python3 "$SCRIPT_DIR/make-efuse.py" --chip esp32p4 --chip-rev 1.3 \
+            -o "$SCRATCH/efuse_p4_rev1.3.bin"
+    fi
+    log "merged image + SD card ready: $SCRATCH/emu_$t.bin, $card"
+}
+
+assemble_target() {
+    local t="$1" idf="$2" platform="$3" bl="$4" pt="$5" ld="$6"
+    local var
+    for var in BOOTLOADER_BIN PARTITION_BIN LOADER_BIN BUNDLE_BIN; do
+        [ -n "${!var:-}" ] || die "Set $var=<pre-built artifact> for assemble"
+        [ -f "${!var}" ] || die "Missing $var: ${!var}"
+    done
+    need_mtools
+    python3 -m esptool version >/dev/null 2>&1 \
+        || die "python3 -m esptool unavailable — pip install esptool"
+    log "assembling emulator image from pre-built artifacts for $idf (no loader build) ..."
+    assemble_artifacts "$t" "$idf" "$platform" "$bl" "$pt" "$ld" \
+        "$BOOTLOADER_BIN" "$PARTITION_BIN" "$LOADER_BIN" "$BUNDLE_BIN"
+}
+
 build_target() {
     local t="$1" idf="$2" platform="$3" bl="$4" pt="$5" ld="$6"
     [ -n "${PAYLOAD_BIN:-}" ] || die "Set PAYLOAD_BIN=<raw ESP image>"
@@ -149,29 +224,10 @@ build_target() {
         --profile test --key "$SCRATCH/payload_signing_key.pem" \
         "$PAYLOAD_BIN" "$bundle"
 
-    # FAT32 card image with the bundle at /sdcard/<platform>.bin — the exact
-    # path the loader opens. mkfs.vfat (not mformat) writes a valid total-sector
-    # count in the BPB, which IDF's FATFS requires to mount the volume.
-    local card="$SCRATCH/card_$t.img"
-    log "preparing FAT32 SD card ($EMU_CARD_SIZE_MB MiB) with /$platform.bin ..."
-    truncate -s "${EMU_CARD_SIZE_MB}M" "$card"
-    mkfs.vfat -F 32 "$card" >/dev/null
-    mcopy -i "$card" "$bundle" "::$platform.bin"
-
-    log "merging flash image (bootloader + partition table + signed loader) ..."
-    python3 -m esptool --chip "$idf" merge_bin -o "$SCRATCH/emu_$t.bin" \
-        --flash_mode keep --flash_freq keep --flash_size keep \
-        "$bl" "$B/bootloader/bootloader.bin" \
-        "$pt" "$B/partition_table/partition-table.bin" \
-        "$ld" "$B/seedsigner_secure_loader.bin"
-
-    if [ "$t" = "p4" ]; then
-        # Fresh rev-1.3 virtual-eFuse blob = clean first-burn (esp-emu saves
-        # eFuse state back on exit, so never reuse a blob across runs).
-        python3 "$SCRIPT_DIR/make-efuse.py" --chip esp32p4 --chip-rev 1.3 \
-            -o "$SCRATCH/efuse_p4_rev1.3.bin"
-    fi
-    log "merged image + SD card ready: $SCRATCH/emu_$t.bin, $card"
+    SIGNING_KEY="$SCRATCH/payload_signing_key.pem" assemble_artifacts "$t" "$idf" \
+        "$platform" "$bl" "$pt" "$ld" \
+        "$B/bootloader/bootloader.bin" "$B/partition_table/partition-table.bin" \
+        "$B/seedsigner_secure_loader.bin" "$bundle"
 }
 
 run_target() {
@@ -229,13 +285,14 @@ case "$TARGET" in
                 BL=0x0; PT=0x10000; LD=0x20000; PSRAM=8M ;;
     p4|esp32p4) TARGET=p4; TARGET_IDF=esp32p4; PLATFORM=seedsigner_esp32p4
                 BL=0x2000; PT=0x20000; LD=0x30000; PSRAM=32M ;;
-    *) die "usage: $0 {build|run|all} {s3|p4}";;
+    *) die "usage: $0 {build|assemble|run|all} {s3|p4}";;
 esac
 
 case "${1:-}" in
     build) build_target "$TARGET" "$TARGET_IDF" "$PLATFORM" "$BL" "$PT" "$LD" ;;
+    assemble) assemble_target "$TARGET" "$TARGET_IDF" "$PLATFORM" "$BL" "$PT" "$LD" ;;
     run)   run_target "$TARGET" "$TARGET_IDF" "$PSRAM" ;;
     all)   build_target "$TARGET" "$TARGET_IDF" "$PLATFORM" "$BL" "$PT" "$LD"
            run_target "$TARGET" "$TARGET_IDF" "$PSRAM" ;;
-    *) die "usage: $0 {build|run|all} {s3|p4}";;
+    *) die "usage: $0 {build|assemble|run|all} {s3|p4}";;
 esac
