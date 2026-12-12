@@ -385,7 +385,12 @@ def build_cases() -> list:
         return ctx.bundle + b"\xAA" * 1024
 
     def trailing_bundle(ctx):
-        return ctx.bundle + ctx.bundle
+        # Doubling the P4 bundle (~4.5 MiB) would exceed MAX_FIRMWARE_SIZE
+        # (8 MiB) and trip the loader's size guard before verification ever
+        # runs, so cap the appended second bundle at the limit. The loader
+        # never reads past the first bundle's signature section either way;
+        # on S3 the doubled bundle fits and is appended complete.
+        return (ctx.bundle + ctx.bundle)[:8 * 1024 * 1024]
 
     def pl_crc_wrong(ctx):
         return ctx.replace_main_header(dict(crc=ctx.main_hdr[5] ^ 0xFFFFFFFF))
@@ -596,7 +601,8 @@ def build_cases() -> list:
              "trailing bytes after the signature section are ignored",
              trailing_garbage, expect_success=True),
         Case("struct-trailing-bundle", PASS_MARKER,
-             "a second complete bundle appended after the first is ignored",
+             "a second bundle appended after the first is ignored "
+             "(capped at MAX_FIRMWARE_SIZE on P4)",
              trailing_bundle, expect_success=True),
         Case("struct-sig-rev-ignored", PASS_MARKER,
              "signature header struct_rev is not validated", sig_rev_ignored,
