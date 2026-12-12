@@ -245,22 +245,26 @@ tools/emu/tamper_matrix.py --target p4 --p4-rom esp32p4_rev0_rom.elf \
     --repo $SCRATCH --out $SCRATCH/tamper
 ```
 
-20 cases cover the whole pre-jump surface:
+58 cases cover the pre-jump surface, the post-verification image parser, the
+anti-phishing check, and a set of accepted-behaviour pins:
 
 | Group | Cases |
 |---|---|
-| Storage | missing file, empty file, > 8 MiB file, 1-byte file, 16-byte file, raw ESP image |
-| Header | bad magic, struct-CRC mismatch, `pl_size=0`, out-of-bounds size, truncated main payload |
-| Policy | validly signed bundle for the other target, validly signed `pl_ver=0` downgrade |
-| Crypto | payload byte flip, signature byte flip |
-| Structure | missing / corrupted / truncated signature section, oversized signature payload |
+| Storage | missing/empty/oversize/1-byte/16-byte/max-size file, raw ESP image, unformatted card, directory at the target path, wrong filename, hostile second file |
+| Header | bad magic, struct-CRC/rev mismatch, `pl_size=0`, protocol-max size, version above max, out-of-bounds/truncated main payload, three invalid section names, renamed `sign` |
+| Attributes | overrun, garbage after the terminator, platform missing / embedded NUL / too long |
+| Policy | other-target bundle, `pl_ver=0` downgrade, v1-after-v2 acceptance (re-signed, not corrupted) |
+| Crypto | payload byte flip, signature byte flip, empty/truncated/transplanted/wrong-key signature, mis-named signature section |
+| Image | bad magic, bad segment count (0 and 17), bad segment length, out-of-bounds segment data, out-of-window/JMP-zone load addresses, parser reading into the signature section |
+| Anti-phishing | `random_fill` byte flipped behind a correct digest, digest mismatch |
+| Pins | trailing garbage/bundle ignored, signature `struct_rev` ignored, `pl_crc` not read, rollback still accepted |
 
-The matrix stops at the point where a bundle is accepted for hand-off; a
-validly signed but malformed *ESP image* is covered by the host parser tests in
-[`host_test/tests/test_esp_image.cpp`](host_test/tests/test_esp_image.cpp)
-(running those through emu would pay the full anti-phishing fill per case).
-Each case leaves a UART log plus `report.json` in `--out`; CI runs the matrix
-for both targets after the REPL gate. See
+Post-verification cases (`image-*`, `anti-phish-*`) run with the anti-phishing
+NVS state pre-seeded, so the loader skips its multi-megabyte TRNG fill and the
+real verification branch still executes. A case can also carry a multi-boot
+`sequence` (shared flash with `--save-state`), a per-target marker, or a
+different card shape. Each case leaves a UART log plus `report.json` in `--out`;
+CI runs the matrix for both targets after the REPL gate. See
 [`docs/tamper_matrix.md`](docs/tamper_matrix.md) for the case-to-branch map and
 extension notes.
 

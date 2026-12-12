@@ -423,11 +423,13 @@ filling all three.
 ## 7. Automated attack replay (no hardware)
 
 The scenarios above were originally verified by hand on silicon or in host
-unit tests. `tools/emu/tamper_matrix.py` now replays the SD-bundle half of this
-analysis on every CI run: 20 crafted bundles (storage limits, header/bounds,
-platform and downgrade policy, payload/signature tampering) are booted through
-the unmodified loader on a real emulated FAT32 card, and each must halt with its
-expected UART message before `Ready to boot payload`.
+unit tests. `tools/emu/tamper_matrix.py` now replays the SD-bundle surface of
+this analysis on every CI run: 58 crafted bundles (storage limits, header and
+attribute validation, platform/downgrade policy, payload/signature tampering,
+the post-verification ESP-image parser, the anti-phishing digest, and a set of
+accepted-behaviour pins) are booted through the unmodified loader on a real
+emulated FAT32 card, and each must halt with its expected UART message before
+`Ready to boot payload` (pins must instead reach the expected hand-off).
 
 That campaign surfaced one gap not covered by the scenarios above: a 1-3 byte
 bundle caused an out-of-bounds read of `main_hdr->magic` before any size check.
