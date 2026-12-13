@@ -27,12 +27,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Both targets: builder consumed directly from kdmukai (pinned
+          # submodule in this repo + builder_overlay/ applied per target).
+          # P4 needs BOARD_VARIANT=PRE_REV3: upstream defaults to rev3.x
+          # silicon, our boards are rev1.3. S3 has no variants.
           - target: esp32p4
             board: WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43
             platform: seedsigner_esp32p4
+            variant: PRE_REV3
           - target: esp32s3
             board: WAVESHARE_ESP32_S3_TOUCH_LCD_35B
             platform: seedsigner_esp32s3
+            variant: ''
 
     steps:
       - name: Checkout Bootloader
@@ -40,29 +46,31 @@ jobs:
         with:
           path: bootloader
 
-      - name: Checkout MicroPython Builder
-        uses: actions/checkout@v4
-        with:
-          repository: wolgwang1729/seedsigner-micropython-builder
-          ref: esp32s3-stateless-boot
-          path: micropython-builder
-          submodules: recursive
+      - name: Init upstream builder submodule + overlay
+        run: |
+          git -C bootloader submodule update --init seedsigner-micropython-builder
+          cd bootloader/seedsigner-micropython-builder
+          # Selective init per upstream README (app/embit non-recursive).
+          git submodule update --init --recursive deps/micropython/upstream deps/seedsigner-lvgl-screens deps/cUR deps/esp-secp256k1 ports/esp32/board_common
+          git submodule update --init deps/seedsigner deps/embit
+          cd ${{ github.workspace }}
+          bash bootloader/scripts/apply_builder_overlay.sh bootloader/seedsigner-micropython-builder ${{ matrix.target }}
 
       - name: Build MicroPython Payload (${{ matrix.target }})
         run: |
-          cd micropython-builder
-          # Initialize submodules for frozen app
+          cd bootloader/seedsigner-micropython-builder
+          # Initialize submodules for frozen app (no-op if already inited)
           git submodule update --init deps/seedsigner deps/embit
           export SS_APP_DIR=$PWD/deps/seedsigner
           export SS_EMBIT_DIR=$PWD/deps/embit
           # The makefile uses docker internally
-          make docker-build-all BOARD=${{ matrix.board }}
+          make docker-build-all BOARD=${{ matrix.board }} ${{ matrix.variant != '' && format('BOARD_VARIANT={0}', matrix.variant) || '' }}
 
       - name: Upload MicroPython Payload (${{ matrix.target }})
         uses: actions/upload-artifact@v4
         with:
           name: micropython-payload-${{ matrix.target }}
-          path: micropython-builder/build/${{ matrix.board }}/micropython.bin
+          path: bootloader/seedsigner-micropython-builder/build/${{ matrix.board }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}/micropython.bin
           if-no-files-found: error
 
       - name: Generate Keys, Sign Payload & Build Bootloader (${{ matrix.target }})
@@ -77,7 +85,7 @@ jobs:
             
             echo 'Signing Payload...' &&
             python3 tools/generate_signed_payload.py \
-              ../micropython-builder/build/${{ matrix.board }}/micropython.bin \
+              seedsigner-micropython-builder/build/${{ matrix.board }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}/micropython.bin \
               ${{ matrix.platform }}.bin \
               --platform ${{ matrix.platform }} &&
             

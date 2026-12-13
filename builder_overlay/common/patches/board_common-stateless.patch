@@ -1,0 +1,453 @@
+diff --git a/boards/waveshare_s3_lcd35b/board_config.h b/boards/waveshare_s3_lcd35b/board_config.h
+index 115968a..b1c1d61 100644
+--- a/boards/waveshare_s3_lcd35b/board_config.h
++++ b/boards/waveshare_s3_lcd35b/board_config.h
+@@ -52,7 +52,7 @@
+ /* ── LVGL port tuning ── */
+ #define BOARD_LVGL_TASK_PRIORITY    5
+ #define BOARD_LVGL_TASK_STACK       (1024 * 12)
+-#define BOARD_LVGL_TASK_AFFINITY    1
++#define BOARD_LVGL_TASK_AFFINITY    0
+ #define BOARD_LVGL_MAX_SLEEP_MS     500
+ #define BOARD_LVGL_TIMER_PERIOD_MS  5
+ 
+diff --git a/components/ov02c10/CMakeLists.txt b/components/ov02c10/CMakeLists.txt
+index c7d2973..954a614 100644
+--- a/components/ov02c10/CMakeLists.txt
++++ b/components/ov02c10/CMakeLists.txt
+@@ -21,19 +21,27 @@
+ 
+ set(ov02c10_srcs "")
+ set(ov02c10_priv_inc "")
+-if(CONFIG_CAMERA_OV02C10)
+-    set(ov02c10_srcs "ov02c10.c")
+-    set(ov02c10_priv_inc "private_include")
++set(ov02c10_reqs "")
++set(ov02c10_priv_reqs "")
++
++if(IDF_TARGET STREQUAL "esp32p4")
++    set(ov02c10_reqs "esp_cam_sensor")
++    set(ov02c10_priv_reqs driver esp_sccb_intf esp_driver_gpio)
++    if(CONFIG_CAMERA_OV02C10)
++        set(ov02c10_srcs "ov02c10.c")
++        set(ov02c10_priv_inc "private_include")
++    endif()
+ endif()
+ 
+ idf_component_register(
+     SRCS ${ov02c10_srcs}
+     INCLUDE_DIRS "include"
+     PRIV_INCLUDE_DIRS ${ov02c10_priv_inc}
+-    REQUIRES esp_cam_sensor
+-    PRIV_REQUIRES driver esp_sccb_intf esp_driver_gpio
++    REQUIRES ${ov02c10_reqs}
++    PRIV_REQUIRES ${ov02c10_priv_reqs}
+ )
+ 
+-if(CONFIG_CAMERA_OV02C10)
++if(IDF_TARGET STREQUAL "esp32p4" AND CONFIG_CAMERA_OV02C10)
+     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u ov02c10_detect")
+ endif()
++
+diff --git a/src/board_display_axs15231b.c b/src/board_display_axs15231b.c
+index c001b59..2bf9bc7 100644
+--- a/src/board_display_axs15231b.c
++++ b/src/board_display_axs15231b.c
+@@ -4,88 +4,18 @@
+ #if BOARD_DISPLAY_DRIVER == DISPLAY_AXS15231B
+ 
+ #include "board_display_axs15231b.h"
+-
+-#include "driver/gpio.h"
+-#include "driver/spi_master.h"
+-#include "esp_lcd_axs15231b.h"
+-#include "esp_lcd_panel_io.h"
+-#include "esp_lcd_panel_vendor.h"
+-#include "esp_lcd_panel_ops.h"
+ #include "esp_log.h"
+ 
+ static const char *TAG = "display_axs15231b";
+ 
+-static const axs15231b_lcd_init_cmd_t lcd_init_cmds[] = {
+-    {0xBB, (uint8_t[]){0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5A, 0xA5}, 8, 0},
+-    {0xA0, (uint8_t[]){0xC0, 0x10, 0x00, 0x02, 0x00, 0x00, 0x04, 0x3F, 0x20, 0x05, 0x3F, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00}, 17, 0},
+-    {0xA2, (uint8_t[]){0x30, 0x3C, 0x24, 0x14, 0xD0, 0x20, 0xFF, 0xE0, 0x40, 0x19, 0x80, 0x80, 0x80, 0x20, 0xf9, 0x10, 0x02, 0xff, 0xff, 0xF0, 0x90, 0x01, 0x32, 0xA0, 0x91, 0xE0, 0x20, 0x7F, 0xFF, 0x00, 0x5A}, 31, 0},
+-    {0xD0, (uint8_t[]){0xE0, 0x40, 0x51, 0x24, 0x08, 0x05, 0x10, 0x01, 0x20, 0x15, 0x42, 0xC2, 0x22, 0x22, 0xAA, 0x03, 0x10, 0x12, 0x60, 0x14, 0x1E, 0x51, 0x15, 0x00, 0x8A, 0x20, 0x00, 0x03, 0x3A, 0x12}, 30, 0},
+-    {0xA3, (uint8_t[]){0xA0, 0x06, 0xAa, 0x00, 0x08, 0x02, 0x0A, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x55, 0x55}, 22, 0},
+-    {0xC1, (uint8_t[]){0x31, 0x04, 0x02, 0x02, 0x71, 0x05, 0x24, 0x55, 0x02, 0x00, 0x41, 0x00, 0x53, 0xFF, 0xFF, 0xFF, 0x4F, 0x52, 0x00, 0x4F, 0x52, 0x00, 0x45, 0x3B, 0x0B, 0x02, 0x0d, 0x00, 0xFF, 0x40}, 30, 0},
+-    {0xC3, (uint8_t[]){0x00, 0x00, 0x00, 0x50, 0x03, 0x00, 0x00, 0x00, 0x01, 0x80, 0x01}, 11, 0},
+-    {0xC4, (uint8_t[]){0x00, 0x24, 0x33, 0x80, 0x00, 0xea, 0x64, 0x32, 0xC8, 0x64, 0xC8, 0x32, 0x90, 0x90, 0x11, 0x06, 0xDC, 0xFA, 0x00, 0x00, 0x80, 0xFE, 0x10, 0x10, 0x00, 0x0A, 0x0A, 0x44, 0x50}, 29, 0},
+-    {0xC5, (uint8_t[]){0x18, 0x00, 0x00, 0x03, 0xFE, 0x3A, 0x4A, 0x20, 0x30, 0x10, 0x88, 0xDE, 0x0D, 0x08, 0x0F, 0x0F, 0x01, 0x3A, 0x4A, 0x20, 0x10, 0x10, 0x00}, 23, 0},
+-    {0xC6, (uint8_t[]){0x05, 0x0A, 0x05, 0x0A, 0x00, 0xE0, 0x2E, 0x0B, 0x12, 0x22, 0x12, 0x22, 0x01, 0x03, 0x00, 0x3F, 0x6A, 0x18, 0xC8, 0x22}, 20, 0},
+-    {0xC7, (uint8_t[]){0x50, 0x32, 0x28, 0x00, 0xa2, 0x80, 0x8f, 0x00, 0x80, 0xff, 0x07, 0x11, 0x9c, 0x67, 0xff, 0x24, 0x0c, 0x0d, 0x0e, 0x0f}, 20, 0},
+-    {0xC9, (uint8_t[]){0x33, 0x44, 0x44, 0x01}, 4, 0},
+-    {0xCF, (uint8_t[]){0x2C, 0x1E, 0x88, 0x58, 0x13, 0x18, 0x56, 0x18, 0x1E, 0x68, 0x88, 0x00, 0x65, 0x09, 0x22, 0xC4, 0x0C, 0x77, 0x22, 0x44, 0xAA, 0x55, 0x08, 0x08, 0x12, 0xA0, 0x08}, 27, 0},
+-    {0xD5, (uint8_t[]){0x40, 0x8E, 0x8D, 0x01, 0x35, 0x04, 0x92, 0x74, 0x04, 0x92, 0x74, 0x04, 0x08, 0x6A, 0x04, 0x46, 0x03, 0x03, 0x03, 0x03, 0x82, 0x01, 0x03, 0x00, 0xE0, 0x51, 0xA1, 0x00, 0x00, 0x00}, 30, 0},
+-    {0xD6, (uint8_t[]){0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE, 0x93, 0x00, 0x01, 0x83, 0x07, 0x07, 0x00, 0x07, 0x07, 0x00, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x00, 0x84, 0x00, 0x20, 0x01, 0x00}, 30, 0},
+-    {0xD7, (uint8_t[]){0x03, 0x01, 0x0b, 0x09, 0x0f, 0x0d, 0x1E, 0x1F, 0x18, 0x1d, 0x1f, 0x19, 0x40, 0x8E, 0x04, 0x00, 0x20, 0xA0, 0x1F}, 19, 0},
+-    {0xD8, (uint8_t[]){0x02, 0x00, 0x0a, 0x08, 0x0e, 0x0c, 0x1E, 0x1F, 0x18, 0x1d, 0x1f, 0x19}, 12, 0},
+-    {0xD9, (uint8_t[]){0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F}, 12, 0},
+-    {0xDD, (uint8_t[]){0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F}, 12, 0},
+-    {0xDF, (uint8_t[]){0x44, 0x73, 0x4B, 0x69, 0x00, 0x0A, 0x02, 0x90}, 8, 0},
+-    {0xE0, (uint8_t[]){0x3B, 0x28, 0x10, 0x16, 0x0c, 0x06, 0x11, 0x28, 0x5c, 0x21, 0x0D, 0x35, 0x13, 0x2C, 0x33, 0x28, 0x0D}, 17, 0},
+-    {0xE1, (uint8_t[]){0x37, 0x28, 0x10, 0x16, 0x0b, 0x06, 0x11, 0x28, 0x5C, 0x21, 0x0D, 0x35, 0x14, 0x2C, 0x33, 0x28, 0x0F}, 17, 0},
+-    {0xE2, (uint8_t[]){0x3B, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x35, 0x44, 0x32, 0x0C, 0x14, 0x14, 0x36, 0x3A, 0x2F, 0x0D}, 17, 0},
+-    {0xE3, (uint8_t[]){0x37, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x35, 0x44, 0x32, 0x0C, 0x14, 0x14, 0x36, 0x32, 0x2F, 0x0F}, 17, 0},
+-    {0xE4, (uint8_t[]){0x3B, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x39, 0x44, 0x2E, 0x0C, 0x14, 0x14, 0x36, 0x3A, 0x2F, 0x0D}, 17, 0},
+-    {0xE5, (uint8_t[]){0x37, 0x07, 0x12, 0x18, 0x0E, 0x0D, 0x17, 0x39, 0x44, 0x2E, 0x0C, 0x14, 0x14, 0x36, 0x3A, 0x2F, 0x0F}, 17, 0},
+-    {0xA4, (uint8_t[]){0x85, 0x85, 0x95, 0x82, 0xAF, 0xAA, 0xAA, 0x80, 0x10, 0x30, 0x40, 0x40, 0x20, 0xFF, 0x60, 0x30}, 16, 0},
+-    {0xA4, (uint8_t[]){0x85, 0x85, 0x95, 0x85}, 4, 0},
+-    {0xBB, (uint8_t[]){0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, 8, 0},
+-    {0x13, (uint8_t[]){0x00}, 0, 0},
+-    {0x11, (uint8_t[]){0x00}, 0, 120},
+-    {0x2C, (uint8_t[]){0x00, 0x00, 0x00, 0x00}, 4, 0},
+-};
+-
+ void board_display_axs15231b_init(esp_lcd_panel_io_handle_t *io_handle,
+                                    esp_lcd_panel_handle_t *panel_handle,
+                                    size_t max_transfer_sz)
+ {
+-    ESP_LOGI(TAG, "Install panel IO");
+-
+-    spi_bus_config_t buscfg = {};
+-    buscfg.sclk_io_num = BOARD_PIN_LCD_SCLK;
+-    buscfg.data0_io_num = BOARD_PIN_LCD_DATA0;
+-    buscfg.data1_io_num = BOARD_PIN_LCD_DATA1;
+-    buscfg.data2_io_num = BOARD_PIN_LCD_DATA2;
+-    buscfg.data3_io_num = BOARD_PIN_LCD_DATA3;
+-    buscfg.max_transfer_sz = max_transfer_sz;
+-
+-    ESP_ERROR_CHECK(spi_bus_initialize(BOARD_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO));
+-
+-    esp_lcd_panel_io_spi_config_t io_config = AXS15231B_PANEL_IO_QSPI_CONFIG(BOARD_PIN_LCD_CS, NULL, NULL);
+-    io_config.pclk_hz = BOARD_LCD_PIXEL_CLOCK;
+-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_SPI_HOST, &io_config, io_handle));
+-
+-    axs15231b_vendor_config_t vendor_config = {};
+-    vendor_config.init_cmds = lcd_init_cmds;
+-    vendor_config.init_cmds_size = sizeof(lcd_init_cmds) / sizeof(lcd_init_cmds[0]);
+-    vendor_config.flags.use_qspi_interface = 1;
+-
+-    esp_lcd_panel_dev_config_t panel_config = {
+-        .reset_gpio_num = BOARD_PIN_LCD_RST,
+-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+-        .bits_per_pixel = 16,
+-    };
+-    panel_config.vendor_config = (void *)&vendor_config;
+-    esp_lcd_new_panel_axs15231b(*io_handle, &panel_config, panel_handle);
+-
+-    ESP_ERROR_CHECK(esp_lcd_panel_reset(*panel_handle));
+-    ESP_ERROR_CHECK(esp_lcd_panel_init(*panel_handle));
+-    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(*panel_handle, false));
++    ESP_LOGI(TAG, "Skipping AXS15231B display init (no screen connected / headless mode)");
++    if (io_handle) *io_handle = NULL;
++    if (panel_handle) *panel_handle = NULL;
++    return;
+ }
+ 
+ #endif /* BOARD_DISPLAY_DRIVER == DISPLAY_AXS15231B */
+diff --git a/src/board_display_st7701.c b/src/board_display_st7701.c
+index 46d6591..a1e87ba 100644
+--- a/src/board_display_st7701.c
++++ b/src/board_display_st7701.c
+@@ -96,6 +96,11 @@ static const st7701_lcd_init_cmd_t waveshare_st7701_init_cmds[] = {
+ void board_display_st7701_init(esp_lcd_panel_io_handle_t *io_handle,
+                                esp_lcd_panel_handle_t *panel_handle)
+ {
++    ESP_LOGI(TAG, "Skipping ST7701 MIPI-DSI display init (no screen connected)");
++    *io_handle = NULL;
++    *panel_handle = NULL;
++    return;
++
+     ESP_LOGI(TAG, "Initialising ST7701 MIPI-DSI display (%dx%d)",
+              BOARD_LCD_H_RES, BOARD_LCD_V_RES);
+ 
+diff --git a/src/board_init.c b/src/board_init.c
+index 22ae989..c09a778 100644
+--- a/src/board_init.c
++++ b/src/board_init.c
+@@ -752,7 +752,9 @@ void board_display_portrait_scan_blit(int32_t x1, int32_t y1,
+     if (!s_dsi_blit_mutex) return;
+     xSemaphoreTake(s_dsi_blit_mutex, portMAX_DELAY);
+     if (s_dsi_blit_done) xSemaphoreTake(s_dsi_blit_done, 0);            /* drain stale */
+-    esp_lcd_panel_draw_bitmap(panel_handle, x1, y1, x2, y2, buf);
++    if (panel_handle != NULL) {
++        esp_lcd_panel_draw_bitmap(panel_handle, x1, y1, x2, y2, buf);
++    }
+     if (s_dsi_blit_done) xSemaphoreTake(s_dsi_blit_done, pdMS_TO_TICKS(100));
+     xSemaphoreGive(s_dsi_blit_mutex);
+ }
+@@ -849,10 +851,12 @@ static void st7701_rotate_and_blit(uint16_t *fb)
+ 
+     /* Wait for vsync, then submit draw_bitmap so the DMA copy runs during the
+      * vertical blanking interval — not mid-scan. */
+-    xSemaphoreTake(dpi_flush_sem, 0);             /* drain stale vsync */
+-    xSemaphoreTake(dpi_flush_sem, portMAX_DELAY); /* wait for vsync start */
+-    esp_lcd_panel_draw_bitmap(panel_handle, 0, 0,
+-                              BOARD_LCD_H_RES, BOARD_LCD_V_RES, out);
++    if (panel_handle != NULL) {
++        xSemaphoreTake(dpi_flush_sem, 0);             /* drain stale vsync */
++        xSemaphoreTake(dpi_flush_sem, portMAX_DELAY); /* wait for vsync start */
++        esp_lcd_panel_draw_bitmap(panel_handle, 0, 0,
++                                  BOARD_LCD_H_RES, BOARD_LCD_V_RES, out);
++    }
+     /* Wait for the DMA2D trans to COMPLETE (not merely be issued) before returning.
+      * draw_bitmap is async (use_dma2d): it takes the panel's draw_sem and releases
+      * it in on_color_trans_done (which also feeds s_dsi_blit_done). Returning here
+@@ -863,7 +867,7 @@ static void st7701_rotate_and_blit(uint16_t *fb)
+      * st7701_flush_start_sem, so this ~few-ms wait overlaps the next LVGL render and
+      * doesn't slow the UI. s_dsi_blit_done is empty here (the prior rotate consumed
+      * its token), so this waits for exactly this draw's completion. */
+-    if (s_dsi_blit_done) {
++    if (panel_handle != NULL && s_dsi_blit_done) {
+         xSemaphoreTake(s_dsi_blit_done, pdMS_TO_TICKS(100));
+     }
+     st7701_rot_idx ^= 1;                          /* swap output buffers */
+@@ -1039,12 +1043,17 @@ void board_display_portrait_scan_blit(int32_t x1, int32_t y1,
+ #if BOARD_HAS_IO_EXPANDER
+ static void io_expander_init(i2c_master_bus_handle_t bus)
+ {
+-    ESP_ERROR_CHECK(esp_io_expander_new_i2c_tca9554(bus, BOARD_IO_EXPANDER_ADDR, &expander_handle));
++    esp_err_t err = esp_io_expander_new_i2c_tca9554(bus, BOARD_IO_EXPANDER_ADDR, &expander_handle);
++    if (err != ESP_OK || expander_handle == NULL) {
++        ESP_LOGW(TAG, "TCA9554 IO expander not found (%d) — skipping", err);
++        expander_handle = NULL;
++        return;
++    }
+ 
+-    ESP_ERROR_CHECK(esp_io_expander_set_dir(expander_handle, BOARD_IO_EXPANDER_RST_PIN, IO_EXPANDER_OUTPUT));
+-    ESP_ERROR_CHECK(esp_io_expander_set_level(expander_handle, BOARD_IO_EXPANDER_RST_PIN, 0));
++    esp_io_expander_set_dir(expander_handle, BOARD_IO_EXPANDER_RST_PIN, IO_EXPANDER_OUTPUT);
++    esp_io_expander_set_level(expander_handle, BOARD_IO_EXPANDER_RST_PIN, 0);
+     vTaskDelay(pdMS_TO_TICKS(100));
+-    ESP_ERROR_CHECK(esp_io_expander_set_level(expander_handle, BOARD_IO_EXPANDER_RST_PIN, 1));
++    esp_io_expander_set_level(expander_handle, BOARD_IO_EXPANDER_RST_PIN, 1);
+     vTaskDelay(pdMS_TO_TICKS(200));
+ }
+ #endif
+@@ -1056,21 +1065,29 @@ static void lvgl_port_setup(const board_app_config_t *app_cfg,
+     bool landscape = app_cfg && app_cfg->landscape;
+ 
+ #if BOARD_DISPLAY_QUIRK_RASET_BUG
+-    flush_done_sem = xSemaphoreCreateBinary();
+-    swap_buf[0] = heap_caps_malloc(BOARD_LCD_H_RES * BOARD_LINES_PER_BAND * 2, MALLOC_CAP_DMA);
+-    swap_buf[1] = heap_caps_malloc(BOARD_LCD_H_RES * BOARD_LINES_PER_BAND * 2, MALLOC_CAP_DMA);
+-    assert(swap_buf[0] != NULL && swap_buf[1] != NULL);
++    if (panel_handle != NULL) {
++        flush_done_sem = xSemaphoreCreateBinary();
++        swap_buf[0] = heap_caps_malloc(BOARD_LCD_H_RES * BOARD_LINES_PER_BAND * 2, MALLOC_CAP_DMA);
++        swap_buf[1] = heap_caps_malloc(BOARD_LCD_H_RES * BOARD_LINES_PER_BAND * 2, MALLOC_CAP_DMA);
++    }
+ #endif
+ 
+     /* Initialize esp_lvgl_port (creates LVGL internals + handler task) */
+     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+     port_cfg.task_priority    = BOARD_LVGL_TASK_PRIORITY;
+     port_cfg.task_stack       = BOARD_LVGL_TASK_STACK;
++#if CONFIG_FREERTOS_UNICORE
++    port_cfg.task_affinity    = 0;
++#else
+     port_cfg.task_affinity    = BOARD_LVGL_TASK_AFFINITY;
++#endif
+     port_cfg.timer_period_ms  = BOARD_LVGL_TIMER_PERIOD_MS;
+     port_cfg.task_max_sleep_ms = BOARD_LVGL_MAX_SLEEP_MS;
+-    port_cfg.task_stack_caps  = MALLOC_CAP_SPIRAM;
+-    ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
++    port_cfg.task_stack_caps  = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
++    esp_err_t lvgl_err = lvgl_port_init(&port_cfg);
++    if (lvgl_err != ESP_OK) {
++        ESP_LOGW(TAG, "LVGL port init failed (%d), continuing in headless mode", lvgl_err);
++    }
+ 
+     /* Determine LVGL display dimensions based on orientation.
+      * ST7701 (DSI): portrait uses direct_mode with DPI framebuffers;
+@@ -1089,6 +1106,15 @@ static void lvgl_port_setup(const board_app_config_t *app_cfg,
+     /* ── Register display ── */
+ #if BOARD_DISPLAY_DRIVER == DISPLAY_ST7701
+     if (landscape) {
++        /* No panel connected (ST7701 init was skipped above with "no screen
++         * connected"): don't build the landscape display/flush pipeline for a
++         * panel that doesn't exist. The LVGL handler task then has no default
++         * display and idles, instead of rendering a first frame into PSRAM
++         * buffers / flushing to a NULL panel — which wedges the whole CPU a few
++         * ms after board init on the no-display stateless build. */
++        if (panel_handle == NULL) {
++            *disp_out = NULL;
++        } else {
+         /* MIPI-DSI landscape: bypass esp_lvgl_port display registration.
+          *
+          * esp_lvgl_port's DSI path (lvgl_port_add_disp_dsi) only supports
+@@ -1164,7 +1190,9 @@ static void lvgl_port_setup(const board_app_config_t *app_cfg,
+             .on_refresh_done     = dpi_vsync_ready_cb,
+             .on_color_trans_done = dpi_color_trans_done_cb,
+         };
+-        esp_lcd_dpi_panel_register_event_callbacks(panel_handle, &dpi_cbs, disp);
++        if (panel_handle != NULL) {
++            esp_lcd_dpi_panel_register_event_callbacks(panel_handle, &dpi_cbs, disp);
++        }
+ 
+         /* Portrait reserved-rect guard (inactive until enter_portrait sets a
+          * rect): fences LVGL out of the centered camera square so the letterbox
+@@ -1176,6 +1204,7 @@ static void lvgl_port_setup(const board_app_config_t *app_cfg,
+ 
+         s_st7701_disp = disp;
+         *disp_out = disp;
++        }
+     } else {
+         /* MIPI-DSI portrait: direct mode with DPI hardware framebuffers.
+          * avoid_tearing uses the panel's triple-buffered framebuffers. */
+@@ -1191,24 +1220,32 @@ static void lvgl_port_setup(const board_app_config_t *app_cfg,
+         const lvgl_port_display_dsi_cfg_t dsi_cfg = {
+             .flags = { .avoid_tearing = 1 },
+         };
+-        *disp_out = lvgl_port_add_disp_dsi(&disp_cfg, &dsi_cfg);
++        if (panel_handle != NULL) {
++            *disp_out = lvgl_port_add_disp_dsi(&disp_cfg, &dsi_cfg);
++        } else {
++            *disp_out = NULL;
++        }
+     }
+ 
+ #elif BOARD_DISPLAY_QUIRK_RASET_BUG
+     /* RASET boards: full-frame direct mode with custom flush callback.
+      * Don't pass io_handle — we register our own IO callback below. */
+-    lvgl_port_display_cfg_t disp_cfg = {
+-        .panel_handle  = panel_handle,
+-        .hres          = lvgl_hres,
+-        .vres          = lvgl_vres,
+-        .buffer_size   = (uint32_t)lvgl_hres * lvgl_vres * sizeof(lv_color16_t),
+-        .double_buffer = true,
+-        .flags = {
+-            .buff_spiram  = 1,
+-            .direct_mode  = 1,
+-        },
+-    };
+-    *disp_out = lvgl_port_add_disp(&disp_cfg);
++    if (panel_handle != NULL) {
++        lvgl_port_display_cfg_t disp_cfg = {
++            .panel_handle  = panel_handle,
++            .hres          = lvgl_hres,
++            .vres          = lvgl_vres,
++            .buffer_size   = (uint32_t)lvgl_hres * lvgl_vres,
++            .double_buffer = true,
++            .flags = {
++                .buff_spiram  = 1,
++                .direct_mode  = 1,
++            },
++        };
++        *disp_out = lvgl_port_add_disp(&disp_cfg);
++    } else {
++        *disp_out = NULL;
++    }
+ 
+ #else
+     /* Standard SPI boards (ST7796, ST7789): partial updates with small
+@@ -1257,7 +1294,7 @@ static void lvgl_port_setup(const board_app_config_t *app_cfg,
+ #endif
+     lvgl_port_unlock();
+ #endif
+-    assert(*disp_out != NULL);
++    assert(*disp_out != NULL || panel_handle == NULL);
+ 
+     /* ── Panel MADCTL for standard SPI boards ── */
+ #if BOARD_DISPLAY_DRIVER != DISPLAY_ST7701 && !BOARD_DISPLAY_QUIRK_RASET_BUG
+@@ -1284,14 +1321,16 @@ static void lvgl_port_setup(const board_app_config_t *app_cfg,
+ 
+     /* ── Custom flush callback overrides ── */
+ #if BOARD_DISPLAY_QUIRK_RASET_BUG
+-    lvgl_port_lock(0);
+-    lv_display_set_flush_cb(*disp_out,
+-                            landscape ? landscape_flush_cb : portrait_flush_cb);
+-    lvgl_port_unlock();
+-    const esp_lcd_panel_io_callbacks_t io_cbs = {
+-        .on_color_trans_done = flush_ready_cb,
+-    };
+-    esp_lcd_panel_io_register_event_callbacks(io_handle, &io_cbs, *disp_out);
++    if (*disp_out != NULL && io_handle != NULL) {
++        lvgl_port_lock(0);
++        lv_display_set_flush_cb(*disp_out,
++                                landscape ? landscape_flush_cb : portrait_flush_cb);
++        lvgl_port_unlock();
++        const esp_lcd_panel_io_callbacks_t io_cbs = {
++            .on_color_trans_done = flush_ready_cb,
++        };
++        esp_lcd_panel_io_register_event_callbacks(io_handle, &io_cbs, *disp_out);
++    }
+ #endif
+ 
+     /* Touch input (skip if touch init failed) */
+@@ -1555,16 +1594,14 @@ int board_init(const board_app_config_t *app_cfg,
+     uint16_t touch_y_max = BOARD_TOUCH_Y_MAX;
+ 
+ #if BOARD_TOUCH_DRIVER == TOUCH_AXS15231B
+-    if (landscape) {
+-        /* Touch IC reports in physical portrait (320x480).
+-         * swap_xy + mirror_x transforms to landscape for LVGL.
+-         * We init with portrait coords; the driver flags handle the transform. */
+-        touch_handle = board_touch_axs15231b_init(i2c_bus, touch_x_max, touch_y_max);
+-        /* Apply landscape transform to the touch handle */
+-        touch_handle->config.flags.swap_xy = 1;
+-        touch_handle->config.flags.mirror_x = 1;
+-    } else {
+-        touch_handle = board_touch_axs15231b_init(i2c_bus, touch_x_max, touch_y_max);
++    touch_handle = board_touch_axs15231b_init(i2c_bus, touch_x_max, touch_y_max);
++    if (touch_handle != NULL) {
++        if (landscape) {
++            /* Touch IC reports in physical portrait (320x480).
++             * swap_xy + mirror_x transforms to landscape for LVGL. */
++            touch_handle->config.flags.swap_xy = 1;
++            touch_handle->config.flags.mirror_x = 1;
++        }
+     }
+ #elif BOARD_TOUCH_DRIVER == TOUCH_FT6336
+     touch_handle = board_touch_ft6336_init(i2c_bus, touch_x_max, touch_y_max);
+@@ -1577,8 +1614,9 @@ int board_init(const board_app_config_t *app_cfg,
+ #elif BOARD_TOUCH_DRIVER == TOUCH_CST816D
+     touch_handle = board_touch_cst816d_init(i2c_bus, touch_x_max, touch_y_max);
+ #elif BOARD_TOUCH_DRIVER == TOUCH_GT911
+-    touch_handle = board_touch_gt911_init(i2c_bus, touch_x_max, touch_y_max);
+-    if (landscape) {
++    ESP_LOGI(TAG, "Skipping GT911 Touch init (no screen/touch connected)");
++    touch_handle = NULL;
++    if (landscape && touch_handle != NULL) {
+         touch_handle->config.flags.swap_xy = 1;
+         touch_handle->config.flags.mirror_x = 0;
+         touch_handle->config.flags.mirror_y = 1;
+diff --git a/src/board_touch_axs15231b.c b/src/board_touch_axs15231b.c
+index 58c23d1..cf9c62f 100644
+--- a/src/board_touch_axs15231b.c
++++ b/src/board_touch_axs15231b.c
+@@ -8,29 +8,13 @@
+ #include "esp_lcd_axs15231b.h"
+ #include "esp_log.h"
+ 
++static const char *TAG = "touch_axs15231b";
++
+ esp_lcd_touch_handle_t board_touch_axs15231b_init(i2c_master_bus_handle_t bus,
+                                                     uint16_t x_max, uint16_t y_max)
+ {
+-    esp_lcd_panel_io_handle_t touch_io_handle;
+-    esp_lcd_panel_io_i2c_config_t touch_io_config = ESP_LCD_TOUCH_IO_I2C_AXS15231B_CONFIG();
+-    touch_io_config.scl_speed_hz = 400000;
+-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(bus, &touch_io_config, &touch_io_handle));
+-
+-    esp_lcd_touch_config_t tp_cfg = {
+-        .x_max = x_max,
+-        .y_max = y_max,
+-        .rst_gpio_num = GPIO_NUM_NC,
+-        .int_gpio_num = GPIO_NUM_NC,
+-        .flags = {
+-            .swap_xy = 0,
+-            .mirror_x = 0,
+-            .mirror_y = 0,
+-        },
+-    };
+-
+-    esp_lcd_touch_handle_t touch_handle;
+-    ESP_ERROR_CHECK(esp_lcd_touch_new_i2c_axs15231b(touch_io_handle, &tp_cfg, &touch_handle));
+-    return touch_handle;
++    ESP_LOGI(TAG, "Skipping AXS15231B touch init (no screen/touch connected / headless mode)");
++    return NULL;
+ }
+ 
+ #endif /* BOARD_TOUCH_DRIVER == TOUCH_AXS15231B */

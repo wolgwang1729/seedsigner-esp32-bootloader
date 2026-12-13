@@ -1,0 +1,15 @@
+diff --git a/bindings/micropython.cmake b/bindings/micropython.cmake
+index e97fbad..1910bfa 100644
+--- a/bindings/micropython.cmake
++++ b/bindings/micropython.cmake
+@@ -58,3 +58,10 @@ target_link_libraries(usermod_dm INTERFACE
+ )
+ 
+ target_link_libraries(usermod INTERFACE usermod_dm)
++
++# Xtensa architecture (ESP32 / ESP32-S3): heavy C binding modules (e.g. modsecp256k1.c)
++# have large literal tables exceeding the default 256KB l32r reach. -mtext-section-literals
++# places literal pools inline in the text section to avoid "dangerous relocation: l32r".
++if(IDF_TARGET MATCHES "^(esp32|esp32s2|esp32s3)$")
++    target_compile_options(usermod_dm INTERFACE -mtext-section-literals)
++endif()
