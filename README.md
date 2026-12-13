@@ -58,8 +58,11 @@ On ESP32-S3 modules with Octal PSRAM (`N8R8`), GPIOs 33–37 are reserved intern
 
 - ESP-IDF v5.5 (`export.sh` sourced, or set `IDF_PATH`)
 - Python deps for the payload tooling: `pip install ecdsa bech32`
-- `seedsigner-micropython-builder` fork:
-  https://github.com/wolgwang1729/seedsigner-micropython-builder
+- Docker (the MicroPython builder compiles inside its prebaked GHCR image)
+- The pinned `seedsigner-micropython-builder` submodule (direct from
+  <https://github.com/kdmukai/seedsigner-micropython-builder>, no fork) plus
+  the stateless-boot overlay in `builder_overlay/` — see
+  "Building the MicroPython firmware" below
 
 ## Layer 1: Secure-boot signing key (RSA)
 
@@ -114,23 +117,44 @@ warns if the payload signing key doesn't match the compiled keys file.
 
 ## Building the MicroPython firmware (SD payload)
 
-Use the fork: https://github.com/wolgwang1729/seedsigner-micropython-builder
-
-The ESP32-S3 stateless shim lives on the `esp32s3-stateless-boot` branch.
+The builder is consumed **directly from upstream**
+(<https://github.com/kdmukai/seedsigner-micropython-builder>) as the pinned
+`seedsigner-micropython-builder` submodule of this repo — no fork. Everything
+the stateless bootloader needs that upstream doesn't have (entry shims,
+board configs, headless display guards, the `0002` MicroPython patch) lives
+in `builder_overlay/` and is applied onto the submodule by
+`scripts/apply_builder_overlay.sh`; see [`builder_overlay/README.md`](builder_overlay/README.md).
+CI does exactly this (`.github/workflows/ci.yml`, build-and-test job).
 
 ```bash
-git clone https://github.com/wolgwang1729/seedsigner-micropython-builder
+# 1. Init the builder submodule + its own submodules (selective, per upstream)
+git submodule update --init seedsigner-micropython-builder
 cd seedsigner-micropython-builder
+git submodule update --init --recursive deps/micropython/upstream \
+    deps/seedsigner-lvgl-screens deps/cUR deps/esp-secp256k1 \
+    ports/esp32/board_common
+git submodule update --init deps/seedsigner deps/embit
+cd ..
 
-# For ESP32-P4 (main branch):
-make docker-build-all BOARD=WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43
+# 2. Apply the stateless-boot overlay (all targets, or esp32p4 / esp32s3).
+#    Idempotent; `bash scripts/apply_builder_overlay.sh --restore` undoes it.
+bash scripts/apply_builder_overlay.sh seedsigner-micropython-builder all
 
-# For ESP32-S3 (esp32s3-stateless-boot branch):
-git checkout esp32s3-stateless-boot
+# 3. Build (Docker; run from inside the builder dir)
+cd seedsigner-micropython-builder
+export SS_APP_DIR=$PWD/deps/seedsigner SS_EMBIT_DIR=$PWD/deps/embit
+
+# ESP32-P4 — BOARD_VARIANT=PRE_REV3 is required: upstream defaults to rev3.x
+# silicon, these boards are rev1.3:
+make docker-build-all BOARD=WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43 BOARD_VARIANT=PRE_REV3
+
+# ESP32-S3 (no variants):
 make docker-build-all BOARD=WAVESHARE_ESP32_S3_TOUCH_LCD_35B
 ```
 
-The raw firmware lands at `build/<BOARD>/micropython.bin`.
+The raw firmware lands at
+`seedsigner-micropython-builder/build/<BOARD>/micropython.bin` (P4 with the
+variant: `build/<BOARD>-PRE_REV3/micropython.bin`).
 
 ## Signing the payload bundle
 

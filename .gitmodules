@@ -1,0 +1,3 @@
+[submodule "seedsigner-micropython-builder"]
+	path = seedsigner-micropython-builder
+	url = https://github.com/kdmukai/seedsigner-micropython-builder.git

@@ -1,0 +1,28 @@
+diff --git a/Makefile b/Makefile
+index a6298bb..278ff3e 100644
+--- a/Makefile
++++ b/Makefile
+@@ -4,6 +4,15 @@
+ # it moves in step with ESP_IDF_REF in the Dockerfile. Override IMAGE to use another tag.
+ IMAGE ?= ghcr.io/kdmukai-bot/seedsigner-micropython-builder-base:idf-v5.5.5
+ 
++# When the builder is consumed as a submodule (e.g. seedsigner-esp32-bootloader),
++# this repo's and its nested submodules' gitdirs live in the parent repo's
++# .git/modules/, outside the mounted builder tree; their .git files use relative
++# pointers climbing to that .git dir. Mounting the parent .git at /workspace/.git
++# makes those pointers resolve inside the container (the build scripts run git
++# in the MicroPython submodule). No-op for a standalone clone (no such sibling
++# modules dir). From the bootloader's builder_overlay/ (gitdir mount patch).
++GITDIR_MOUNT = $(if $(wildcard ../.git/modules/seedsigner-micropython-builder),-v $(CURDIR)/../.git:/workspace/.git)
++
+ DOCKER_RUN = docker run --rm \
+ 	--user $(shell id -u):$(shell id -g) \
+ 	-e HOME=/tmp/home \
+@@ -13,6 +22,7 @@ DOCKER_RUN = docker run --rm \
+ 	$(if $(PROFILE),-e PROFILE=$(PROFILE)) \
+ 	$(if $(MP_DISABLE_NETWORK),-e MP_DISABLE_NETWORK=$(MP_DISABLE_NETWORK)) \
+ 	-v $(PWD):/workspace/seedsigner-micropython-builder \
++	$(GITDIR_MOUNT) \
+ 	--tmpfs /tmp/home:uid=$(shell id -u),gid=$(shell id -g) \
+ 	-v $(HOME)/.cache:/tmp/home/.cache \
+ 	-w /workspace/seedsigner-micropython-builder

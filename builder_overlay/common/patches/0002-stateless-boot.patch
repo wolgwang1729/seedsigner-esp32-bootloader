@@ -1,0 +1,91 @@
+diff --git a/ports/esp32/main.c b/ports/esp32/main.c
+index 0451a11b1..1c2b176cf 100644
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -247,38 +247,38 @@ soft_reset_exit:
+ }
+ 
+ void boardctrl_startup(void) {
+-    esp_err_t ret = nvs_flash_init();
+-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+-        nvs_flash_erase();
+-        nvs_flash_init();
+-    }
++    // esp_err_t ret = nvs_flash_init();
++    // if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
++    //     nvs_flash_erase();
++    //     nvs_flash_init();
++    // }
+ 
+     // Query the physical size of the SPI flash and store it in the size
+     // variable of the global, default SPI flash handle.
+-    esp_flash_get_physical_size(NULL, &esp_flash_default_chip->size);
++    esp_flash_default_chip->size = 16384 * 1024; // esp_flash_get_physical_size(NULL, &esp_flash_default_chip->size);
+ 
+     // If there is no filesystem partition (no "vfs" or "ffat"), add a "vfs" partition
+     // that extends from the end of the application partition up to the end of flash.
+-    if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "vfs") == NULL
+-        && esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "ffat") == NULL) {
+-        // No "vfs" or "ffat" partition, so try to create one.
+-
+-        // Find the end of the last partition that exists in the partition table.
+-        size_t offset = 0;
+-        esp_partition_iterator_t iter = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);
+-        while (iter != NULL) {
+-            const esp_partition_t *part = esp_partition_get(iter);
+-            offset = MAX(offset, part->address + part->size);
+-            iter = esp_partition_next(iter);
+-        }
+-
+-        // If we found the application partition and there is some space between the end of
+-        // that and the end of flash, create a "vfs" partition taking up all of that space.
+-        if (offset > 0 && esp_flash_default_chip->size > offset) {
+-            size_t size = esp_flash_default_chip->size - offset;
+-            esp_partition_register_external(esp_flash_default_chip, offset, size, "vfs", ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, NULL);
+-        }
+-    }
++    // if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "vfs") == NULL
++    //     && esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "ffat") == NULL) {
++    //     // No "vfs" or "ffat" partition, so try to create one.
++    //
++    //     // Find the end of the last partition that exists in the partition table.
++    //     size_t offset = 0;
++    //     esp_partition_iterator_t iter = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);
++    //     while (iter != NULL) {
++    //         const esp_partition_t *part = esp_partition_get(iter);
++    //         offset = MAX(offset, part->address + part->size);
++    //         iter = esp_partition_next(iter);
++    //     }
++    //
++    //     // If we found the application partition and there is some space between the end of
++    //     // that and the end of flash, create a "vfs" partition taking up all of that space.
++    //     if (offset > 0 && esp_flash_default_chip->size > offset) {
++    //         size_t size = esp_flash_default_chip->size - offset;
++    //         esp_partition_register_external(esp_flash_default_chip, offset, size, "vfs", ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, NULL);
++    //     }
++    // }
+ }
+ 
+ void MICROPY_ESP_IDF_ENTRY(void) {
+diff --git a/ports/esp32/uart.c b/ports/esp32/uart.c
+index 6e00fa3aa..e03fbab37 100644
+--- a/ports/esp32/uart.c
++++ b/ports/esp32/uart.c
+@@ -38,7 +38,7 @@
+ #include "hal/uart_hal.h"
+ #include "soc/uart_periph.h"
+ 
+-static void uart_irq_handler(void *arg);
++void uart_irq_handler(void *arg);
+ 
+ #if CONFIG_IDF_TARGET_ESP32P4
+ static uint8_t __DECLARE_RCC_ATOMIC_ENV __attribute__ ((unused));
+@@ -100,7 +100,7 @@ int uart_stdout_tx_strn(const char *str, size_t len) {
+ }
+ 
+ // all code executed in ISR must be in IRAM, and any const data must be in DRAM
+-static void IRAM_ATTR uart_irq_handler(void *arg) {
++void IRAM_ATTR uart_irq_handler(void *arg) {
+     uint8_t rbuf[SOC_UART_FIFO_LEN];
+     int len;
+     uart_hal_context_t repl_hal = REPL_HAL_DEFN();
