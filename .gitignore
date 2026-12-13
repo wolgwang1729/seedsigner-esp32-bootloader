@@ -16,13 +16,11 @@ managed_components/
 __pycache__/
 *.pyc
 
-# Secure boot signing key — dev-only, never commit. Generate your own with:
-#   espsecure.py generate_signing_key --version 2 secure_boot_signing_key.pem
-secure_boot_signing_key.pem
-
-# Vendor payload signing key — private, never commit. Generate with:
+# Local private keys (secure-boot + vendor payload signing): never commit.
+# Generate your own with:
+#   espsecure.py generate_signing_key --version 2 keys/local/secure_boot_signing_key.pem
 #   python3 tools/generate_vendor_key.py
-payload_signing_key.pem
+keys/local/
 
 # Signed payload bundles — generated locally, never commit. Generate with:
 #   python3 tools/generate_signed_payload.py <micropython.bin> seedsigner_esp32p4.bin

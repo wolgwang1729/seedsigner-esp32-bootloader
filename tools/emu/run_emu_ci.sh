@@ -109,8 +109,8 @@ prep_scratch() {
     local f
     for f in main components keys tools CMakeLists.txt partitions_esp32s3.csv \
              partitions_esp32p4.csv sdkconfig.defaults sdkconfig.defaults.esp32s3 \
-             sdkconfig.defaults.esp32p4 secure_boot_signing_key.pem \
-             payload_signing_key.pem; do
+             sdkconfig.defaults.esp32p4; do
+    # keys/ (incl. keys/local/*.pem when present locally) is copied above
         if [ -e "$REPO_ROOT/$f" ]; then
             cp -r "$REPO_ROOT/$f" "$SCRATCH/"
         fi
@@ -120,18 +120,19 @@ prep_scratch() {
 ensure_keys() {
     # A fresh CI checkout has neither key (both are gitignored). Generate a
     # matching pair the loader build and the payload signing both use.
-    if [ ! -f "$SCRATCH/payload_signing_key.pem" ]; then
+    if [ ! -f "$SCRATCH/keys/local/payload_signing_key.pem" ]; then
         log "generating ephemeral payload signing key + keys/test/vendor_keys.c"
         ( cd "$SCRATCH" && python3 tools/generate_vendor_key.py --profile test -f )
     fi
-    if [ ! -f "$SCRATCH/secure_boot_signing_key.pem" ]; then
+    if [ ! -f "$SCRATCH/keys/local/secure_boot_signing_key.pem" ]; then
         # esptool's default is ECDSA-P256 (version 1); this repo selects
         # CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME, so the key MUST be RSA-3072
         # (--version 2) or the 2nd-stage bootloader rejects the app with
         # "RSA signing scheme selected but signature block generated for
         # ECDSA scheme" (S3 + P4 alike).
         log "generating ephemeral RSA-3072 secure boot signing key"
-        espsecure.py generate_signing_key --version 2 "$SCRATCH/secure_boot_signing_key.pem"
+        mkdir -p "$SCRATCH/keys/local"
+        espsecure.py generate_signing_key --version 2 "$SCRATCH/keys/local/secure_boot_signing_key.pem"
     fi
 }
 
@@ -147,9 +148,10 @@ assemble_artifacts() {
     cp "$SCRIPT_DIR/../generate_signed_payload.py" "$SCRATCH/tools/"
     if [ -n "${SIGNING_KEY:-}" ]; then
         [ -f "$SIGNING_KEY" ] || die "Missing SIGNING_KEY: $SIGNING_KEY"
+        mkdir -p "$SCRATCH/keys/local"
         if [ "$(readlink -f "$SIGNING_KEY")" != \
-             "$(readlink -f "$SCRATCH/payload_signing_key.pem")" ]; then
-            cp "$SIGNING_KEY" "$SCRATCH/payload_signing_key.pem"
+             "$(readlink -f "$SCRATCH/keys/local/payload_signing_key.pem")" ]; then
+            cp "$SIGNING_KEY" "$SCRATCH/keys/local/payload_signing_key.pem"
         fi
     fi
 
@@ -221,10 +223,10 @@ build_target() {
     local bundle="$SCRATCH/bundle_$t.bin"
     log "signing payload: $(basename "$PAYLOAD_BIN")"
     python3 "$SCRATCH/tools/generate_signed_payload.py" --platform "$platform" \
-        --profile test --key "$SCRATCH/payload_signing_key.pem" \
+        --profile test --key "$SCRATCH/keys/local/payload_signing_key.pem" \
         "$PAYLOAD_BIN" "$bundle"
 
-    SIGNING_KEY="$SCRATCH/payload_signing_key.pem" assemble_artifacts "$t" "$idf" \
+    SIGNING_KEY="$SCRATCH/keys/local/payload_signing_key.pem" assemble_artifacts "$t" "$idf" \
         "$platform" "$bl" "$pt" "$ld" \
         "$B/bootloader/bootloader.bin" "$B/partition_table/partition-table.bin" \
         "$B/seedsigner_secure_loader.bin" "$bundle"

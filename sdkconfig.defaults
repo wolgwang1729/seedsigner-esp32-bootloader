@@ -10,7 +10,7 @@ CONFIG_SECURE_BOOT=y
 CONFIG_SECURE_BOOT_V2_ENABLED=y
 CONFIG_SECURE_BOOT_SUPPORTS_RSA=y
 CONFIG_SECURE_SIGNED_ON_BOOT=y
-CONFIG_SECURE_BOOT_SIGNING_KEY="secure_boot_signing_key.pem"
+CONFIG_SECURE_BOOT_SIGNING_KEY="keys/local/secure_boot_signing_key.pem"
 CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 
 # FatFs: long filename support for payload names (> 8.3 chars).

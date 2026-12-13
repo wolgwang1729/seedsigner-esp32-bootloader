@@ -5,8 +5,8 @@ Generate a vendor payload signing key + the matching vendor_keys[] C file.
 Usage:
     python3 tools/generate_vendor_key.py [-f] [--profile test|production]
 
-Writes a fresh ECDSA secp256k1 private key to payload_signing_key.pem (repo
-root, gitignored) and writes the matching C file keys/<profile>/vendor_keys.c
+Writes a fresh ECDSA secp256k1 private key to keys/local/payload_signing_key.pem
+(gitignored) and writes the matching C file keys/<profile>/vendor_keys.c
 containing the `vendor_keys[]` array the loader compiles against. The loader
 verifies SD-card payload signatures against that public key, so the C file MUST
 match the private key that signs payloads (tools/generate_signed_payload.py).
@@ -30,7 +30,7 @@ import os
 from ecdsa import SigningKey, SECP256k1
 
 DEFAULT_KEY_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "payload_signing_key.pem"
+    os.path.dirname(os.path.abspath(__file__)), "..", "keys", "local", "payload_signing_key.pem"
 )
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -61,6 +61,9 @@ def main():
             return
 
     priv_key = SigningKey.generate(curve=SECP256k1)
+    key_dir = os.path.dirname(key_path)
+    if key_dir:
+        os.makedirs(key_dir, exist_ok=True)
     with open(key_path, "wb") as f:
         f.write(priv_key.to_pem())
     print(f"Wrote {key_path}")

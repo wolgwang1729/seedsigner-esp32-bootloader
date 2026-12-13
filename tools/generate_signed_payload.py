@@ -69,7 +69,7 @@ def main():
 
     key_path = args.key or os.environ.get(
         "VENDOR_SIGNING_KEY",
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload_signing_key.pem"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "keys", "local", "payload_signing_key.pem"),
     )
 
     if not os.path.exists(key_path):

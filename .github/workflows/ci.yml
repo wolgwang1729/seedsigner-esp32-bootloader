@@ -80,7 +80,8 @@ jobs:
             pip install ecdsa bech32 &&
             
             echo 'Generating Keys...' &&
-            espsecure.py generate_signing_key --version 2 secure_boot_signing_key.pem &&
+            mkdir -p keys/local &&
+            espsecure.py generate_signing_key --version 2 keys/local/secure_boot_signing_key.pem &&
             python3 tools/generate_vendor_key.py --profile test &&
             
             echo 'Signing Payload...' &&
@@ -112,7 +113,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: payload-signing-key-${{ matrix.target }}
-          path: bootloader/payload_signing_key.pem
+          path: bootloader/keys/local/payload_signing_key.pem
           if-no-files-found: error
           retention-days: 1
 
