@@ -236,7 +236,7 @@ in place.
 
 This is the most important scenario. Every check in A8 exists to ensure only
 SeedSigner-signed payloads execute. But "SeedSigner-signed" today means "signed
-with the private key in `payload_signing_key.pem`" - a shared test key sitting
+with the private key in `keys/local/payload_signing_key.pem`" - a shared test key sitting
 unencrypted on the developer machine.
 
 Any attacker who obtains that key can build a bundle whose payload is arbitrary
@@ -355,7 +355,7 @@ repeatable and that erasing the state is detectable (the words change).
 over the real ~6.8 MB partition. The numbers are in A3.
 
 **Dev-key forgery (T16).** A bundle signed with the dev/test
-`payload_signing_key.pem` was verified host-side. It passed every check:
+`keys/local/payload_signing_key.pem` was verified host-side. It passed every check:
 `Signature verification PASSED!` and continued to the JMP handoff. This is the
 proof that key secrecy - not code logic - is the only thing between an attacker
 and arbitrary code execution (A12).
@@ -374,8 +374,8 @@ the analysis from repeating itself.
 
 ### Process changes (no hardware, just discipline)
 
-**Key rotation (A12).** The dev/test `payload_signing_key.pem` and the local
-`secure_boot_signing_key.pem` must be replaced with keys generated and held
+**Key rotation (A12).** The dev/test `keys/local/payload_signing_key.pem` and the local
+`keys/local/secure_boot_signing_key.pem` must be replaced with keys generated and held
 offline - never on a connected machine, never committed. The compiled
 `vendor_keys[]` array must carry the new public key. The signing tool already
 supports this - set `VENDOR_SIGNING_KEY` to the offline key path and build with

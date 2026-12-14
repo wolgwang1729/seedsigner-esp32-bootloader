@@ -69,7 +69,7 @@ On ESP32-S3 modules with Octal PSRAM (`N8R8`), GPIOs 33–37 are reserved intern
 ```bash
 # Both targets select Secure Boot V2 with the RSA-3072 scheme
 # (CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME), so the key MUST be RSA-3072:
-espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
+espsecure.py generate_signing_key --version 2 --scheme rsa3072 keys/local/secure_boot_signing_key.pem
 ```
 
 > Modern esptool defaults `generate_signing_key` to ECDSA-P256. An ECDSA key
@@ -78,7 +78,7 @@ espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signi
 
 This key signs the bootloader and the loader image. Its digest is stored in the
 eFuse and checked at every boot. `sdkconfig.defaults` already references it via
-`CONFIG_SECURE_BOOT_SIGNING_KEY="secure_boot_signing_key.pem"`.
+`CONFIG_SECURE_BOOT_SIGNING_KEY="keys/local/secure_boot_signing_key.pem"`.
 
 > Dev note: this project uses virtual eFuses (`CONFIG_EFUSE_VIRTUAL=y`), so the
 > key digest lives in the `efuse` flash partition, not burned silicon. Safe to
@@ -90,7 +90,7 @@ eFuse and checked at every boot. `sdkconfig.defaults` already references it via
 python3 tools/generate_vendor_key.py [--profile test|production]
 ```
 
-This generates `payload_signing_key.pem` (gitignored) and writes the matching
+This generates `keys/local/payload_signing_key.pem` (gitignored) and writes the matching
 `vendor_keys[]` C file to `keys/<profile>/vendor_keys.c`. The loader verifies
 the SD payload against this public key, so the two must match or the firmware
 won't boot.

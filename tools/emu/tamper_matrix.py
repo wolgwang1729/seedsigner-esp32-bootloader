@@ -189,7 +189,7 @@ class Context:
             raise RuntimeError("need --repo with tools/generate_signed_payload.py")
         signing_key = key or self.key
         if not signing_key:
-            raise RuntimeError("need --key (or a repo payload_signing_key.pem)")
+            raise RuntimeError("need --key (or a repo keys/local/payload_signing_key.pem)")
         raw = self.workdir / f"resign_{cache_key[2]}_{platform}_{version}.raw"
         out = self.workdir / f"resign_{cache_key[2]}_{platform}_{version}.bin"
         raw.write_bytes(payload)
@@ -894,7 +894,7 @@ def main() -> int:
     ap.add_argument("--repo", type=Path, default=repo_default,
                     help="repository/scratch copy with tools + payload signing key")
     ap.add_argument("--key", type=Path,
-                    help="payload signing key (default: <repo>/payload_signing_key.pem)")
+                    help="payload signing key (default: <repo>/keys/local/payload_signing_key.pem)")
     ap.add_argument("--out", type=Path, default=Path("/tmp/emu_tamper"))
     ap.add_argument("--esp-emu", default=shutil.which("esp-emu"))
     ap.add_argument("--timeout", default="180s",
@@ -949,7 +949,7 @@ def main() -> int:
 
     bundle = args.bundle.read_bytes()
     fields, payload, sig_off = parse_bundle(bundle)
-    key = args.key or (args.repo / "payload_signing_key.pem")
+    key = args.key or (args.repo / "keys" / "local" / "payload_signing_key.pem")
     if not key.exists():
         print(f"[warn] {key} not found; policy cases will be skipped", file=sys.stderr)
         key = None
