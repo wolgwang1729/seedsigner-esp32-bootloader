@@ -118,7 +118,8 @@ jobs:
           retention-days: 1
 
   emulator-repl:
-    name: Emulator REPL (${{ matrix.target }})
+    name: Emulator ${{ matrix.suite }} (${{ matrix.target }})
+    # Run REPL and tamper tests on separate runners with independent flash and SD images.
     # Boots the full stateless chain (Secure Boot V2 -> loader -> signed bundle)
     # in esp-emu and proves the MicroPython REPL evaluates injected commands.
     # Reuses the bootloader/partition/loader bins and the signed bundle built
@@ -131,6 +132,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        target: [esp32p4, esp32s3]
+        suite: [REPL, Tamper]
         include:
           - target: esp32p4
             emu_target: p4
@@ -150,6 +153,7 @@ jobs:
           path: artifacts
 
       - name: Download test payload signing key from the build job
+        if: matrix.suite == 'Tamper'
         uses: actions/download-artifact@v4
         with:
           name: payload-signing-key-${{ matrix.target }}
@@ -196,17 +200,22 @@ jobs:
           PARTITION_BIN="$(one artifacts partition-table.bin)"
           LOADER_BIN="$(one artifacts seedsigner_secure_loader.bin)"
           BUNDLE_BIN="$(one artifacts ${{ matrix.platform }}.bin)"
-          SIGNING_KEY="$(one signing-key payload_signing_key.pem)"
-          export BOOTLOADER_BIN PARTITION_BIN LOADER_BIN BUNDLE_BIN SIGNING_KEY
+          if [ "${{ matrix.suite }}" = "Tamper" ]; then
+            SIGNING_KEY="$(one signing-key payload_signing_key.pem)"
+            export SIGNING_KEY
+          fi
+          export BOOTLOADER_BIN PARTITION_BIN LOADER_BIN BUNDLE_BIN
           tools/emu/run_emu_ci.sh assemble ${{ matrix.emu_target }}
 
       - name: Boot in esp-emu and check MicroPython REPL (${{ matrix.target }})
+        if: matrix.suite == 'REPL'
         env:
           SCRATCH: ${{ github.workspace }}/emu-scratch
           P4_REV0_ROM: ${{ github.workspace }}/rom-elfs/esp32p4_rev0_rom.elf
         run: tools/emu/run_emu_ci.sh run ${{ matrix.emu_target }}
 
       - name: Adversarial SD-bundle matrix (${{ matrix.target }})
+        if: matrix.suite == 'Tamper'
         env:
           SCRATCH: ${{ github.workspace }}/emu-scratch
           P4_REV0_ROM: ${{ github.workspace }}/rom-elfs/esp32p4_rev0_rom.elf
@@ -228,7 +237,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: emulator-log-${{ matrix.target }}
+          name: emulator-log-${{ matrix.target }}-${{ matrix.suite }}
           path: |
             emu-scratch/emu_*.log
             emu-scratch/tamper/*.log
