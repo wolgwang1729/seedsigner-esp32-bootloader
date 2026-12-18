@@ -75,9 +75,9 @@ static void JMP_ZONE_TEXT dbg_print_hex(uint32_t val)
 }
 
 // ---------------------------------------------------------------------------
-// do_mmu_mapping_and_jump — point of no return
+// map_and_jump — point of no return
 // ---------------------------------------------------------------------------
-void JMP_ZONE_TEXT __attribute__((noreturn)) do_mmu_mapping_and_jump(void)
+void JMP_ZONE_TEXT __attribute__((noreturn)) map_and_jump(void)
 {
     // 1. Mask all interrupts (Xtensa level 15)
     asm volatile ("rsil a2, 15" ::: "memory");
