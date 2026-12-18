@@ -52,7 +52,7 @@ eFuse-secured Secure Boot V2
    - internal-SRAM segments are recorded as `pending_copy_t` direct copies.
 5. `main.c` commits the plan into RTC RAM (`safe_*` in `jump.c`) — it survives
    the software reset, but not a power cycle — then enters
-   `do_mmu_mapping_and_jump_trampoline()`.
+   `jump_from_safe_stack()`.
 6. `jump.c` disables WDTs/interrupts/cache, executes the direct copies and MMU
    programming with the cache off, drains the D-cache into SRAM/PSRAM, and
    jumps to the payload entry point.

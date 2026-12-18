@@ -4,7 +4,7 @@
  * The stock esp32s3 memory.ld.in places the loader's IRAM (iram0_0_seg) at
  * 0x40374000 with ICACHE=16KB, which is exactly the region the payload's IRAM
  * segments are copied onto at JMP time. The loader must therefore move its
- * "point of no return" trampoline (do_mmu_mapping_and_jump and friends) out of
+ * "point of no return" trampoline (map_and_jump and friends) out of
  * that region and into a dedicated high-IRAM zone:
  *
  *   iram0_0_seg  org 0x40374000, len 0x20000    (expanded for SDSPI/crypto drivers)

@@ -71,9 +71,9 @@ static void RTC_IRAM_ATTR dbg_print_hex(uint32_t val)
 }
 
 // ---------------------------------------------------------------------------
-// do_mmu_mapping_and_jump — point of no return
+// map_and_jump — point of no return
 // ---------------------------------------------------------------------------
-void RTC_IRAM_ATTR __attribute__((noreturn)) do_mmu_mapping_and_jump(void)
+void RTC_IRAM_ATTR __attribute__((noreturn)) map_and_jump(void)
 {
     char msg5[]   = "JMP[7] JUMP!\r\n";
     char m_enter[] = "JMP[1] entered\r\n";
@@ -236,7 +236,7 @@ void RTC_IRAM_ATTR __attribute__((noreturn)) do_mmu_mapping_and_jump(void)
     while (1);
 }
 
-void __attribute__((naked)) do_mmu_mapping_and_jump_trampoline(void)
+void __attribute__((naked)) jump_from_safe_stack(void)
 {
     asm volatile (
         "csrw mie, zero\n"
@@ -251,7 +251,7 @@ void __attribute__((naked)) do_mmu_mapping_and_jump_trampoline(void)
         "and  t3, t3, t1\n"
         "sw   t3, 0(t0)\n"       /* clear SP_SPILL_MIN/MAX_ENA */
         "mv   sp, %0\n"
-        "call do_mmu_mapping_and_jump\n"
+        "call map_and_jump\n"
         :
         : "r"(jump_stack + sizeof(jump_stack))
     );

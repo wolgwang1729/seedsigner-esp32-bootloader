@@ -248,8 +248,8 @@ void app_main(void)
     // Step 8: Jump to payload (Point of No Return)
     // ----------------------------------------------------------------
 #if CONFIG_IDF_TARGET_ESP32P4
-    do_mmu_mapping_and_jump_trampoline();
+    jump_from_safe_stack();
 #elif CONFIG_IDF_TARGET_ESP32S3
-    do_mmu_mapping_and_jump();
+    map_and_jump();
 #endif
 }

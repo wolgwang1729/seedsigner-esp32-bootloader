@@ -181,7 +181,7 @@ that stack pointer and moves it outside those bounds.
 
 **Fix**: `jump.c` defines a dedicated 32 KB `jump_stack` in the relocated
 loader region (above `0x4FF40000`). A `__attribute__((naked))` trampoline
-(`do_mmu_mapping_and_jump_trampoline`) switches `sp` to this stack before any
+(`jump_from_safe_stack`) switches `sp` to this stack before any
 payload work begins. Inside the trampoline's inline assembly, the hardware
 stack guard is neutralized: `SP_MIN` is set to `0`, `SP_MAX` to `0xFFFFFFFF`,
 and the spill-latch enable bits are cleared (`ASSIST_DEBUG_CORE_0_INTR_ENA_REG`
@@ -357,7 +357,7 @@ caches are disabled, no higher-level I/O can be trusted.
 
 ### 5.1 Trampoline entry
 
-`do_mmu_mapping_and_jump_trampoline()` is a `naked` function. It:
+`jump_from_safe_stack()` is a `naked` function. It:
 
 1. Masks interrupts via `csrw mie, zero` to prevent tick interrupts from
    re-arming the stack monitor.
@@ -367,7 +367,7 @@ caches are disabled, no higher-level I/O can be trusted.
    - Clears the `SP_SPILL_MIN_ENA` and `SP_SPILL_MAX_ENA` bits.
 3. Switches `sp` to the top of `jump_stack` (32 KB, 16-byte aligned, in the
    relocated loader region).
-4. Calls `do_mmu_mapping_and_jump()`.
+4. Calls `map_and_jump()`.
 
 ### 5.2 Teardown (JMP[1]–JMP[3])
 
