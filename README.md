@@ -122,8 +122,9 @@ The builder is consumed **directly from upstream**
 `seedsigner-micropython-builder` submodule of this repo — no fork. Everything
 the stateless bootloader needs that upstream doesn't have (entry shims,
 board configs, headless display guards, the `0002` MicroPython patch) lives
-in `builder_overlay/` and is applied onto the submodule by
-`scripts/apply_builder_overlay.sh`; see [`builder_overlay/README.md`](builder_overlay/README.md).
+in `builder_overlay/`. `scripts/build_payload.sh` applies the overlay for the
+duration of the Docker build and restores the sources on exit, including
+failed builds. It requires a clean builder checkout and `flock` (util-linux).
 CI does exactly this (`.github/workflows/ci.yml`, build-and-test job).
 
 ```bash
@@ -136,20 +137,12 @@ git submodule update --init --recursive deps/micropython/upstream \
 git submodule update --init deps/seedsigner deps/embit
 cd ..
 
-# 2. Apply the stateless-boot overlay (all targets, or esp32p4 / esp32s3).
-#    Idempotent; `bash scripts/apply_builder_overlay.sh --restore` undoes it.
-bash scripts/apply_builder_overlay.sh seedsigner-micropython-builder all
-
-# 3. Build (Docker; run from inside the builder dir)
-cd seedsigner-micropython-builder
-export SS_APP_DIR=$PWD/deps/seedsigner SS_EMBIT_DIR=$PWD/deps/embit
-
-# ESP32-P4 — BOARD_VARIANT=PRE_REV3 is required: upstream defaults to rev3.x
-# silicon, these boards are rev1.3:
-make docker-build-all BOARD=WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43 BOARD_VARIANT=PRE_REV3
+# 2. Build one target from the bootloader repository root:
+# ESP32-P4 (PRE_REV3 for rev1.3 silicon)
+bash scripts/build_payload.sh esp32p4
 
 # ESP32-S3 (no variants):
-make docker-build-all BOARD=WAVESHARE_ESP32_S3_TOUCH_LCD_35B
+bash scripts/build_payload.sh esp32s3
 ```
 
 The raw firmware lands at
