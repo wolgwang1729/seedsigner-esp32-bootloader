@@ -53,11 +53,13 @@ exec "$PYTHON" "$@"
                 script.write_text("#!/bin/bash\nset -eu\n" + body)
                 script.chmod(0o755)
 
-            def run(action, probes="", success=True):
+            def run(action, probes="", success=True, *, defer=False):
                 (repo / "probes").write_text(probes)
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", PYTHON=sys.executable)
                 result = subprocess.run(["bash", alias / "run.sh", "--target", "esp32p4",
-                                         "--port", "/dev/null", action], cwd=repo, env=env,
+                                         "--port", "/dev/null", action,
+                                         *(["--defer-anti-phishing"] if defer else [])],
+                                        cwd=repo, env=env,
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
                 return result.stderr
@@ -67,6 +69,11 @@ exec "$PYTHON" "$@"
             build = repo / "build/loader-esp32p4-32MB"
             run("monitor")
             self.assertIn("-m esp_idf_monitor", monitor.read_text())
+            run("all", "32MB\n32MB\n", defer=True)
+            self.assertEqual(monitor.read_text().strip(), f"{build}-deferred")
+            writes.unlink()
+            run("flash", "32MB\n", False)
+            self.assertFalse(writes.exists())
             self.assertIn("Full coverage required", run("all", "32MB\n8MB\n", False))
             self.assertFalse(writes.exists())
             run("all", "32MB\n32MB\n")
@@ -130,6 +137,11 @@ exec "$PYTHON" "$@"
             auto = run("build")
             self.assertEqual(auto.returncode, 42)
             self.assertIn("loader-esp32p4-32MB", auto.stdout)
+            self.assertIn("DEFER_ANTI_PHISHING=OFF", auto.stdout)
+            deferred = run("build", "--defer-anti-phishing")
+            self.assertIn("DEFER_ANTI_PHISHING=ON", deferred.stdout)
+            self.assertIn("loader-esp32p4-32MB-deferred", deferred.stdout)
+            self.assertEqual(run("upload-sd", "--defer-anti-phishing").returncode, 1)
             offline = run("--flash-size", "16MB", "build", status="1")
             self.assertEqual(offline.returncode, 42)
             self.assertIn("loader-esp32p4-16MB", offline.stdout)

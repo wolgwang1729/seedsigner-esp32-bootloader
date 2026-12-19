@@ -46,5 +46,12 @@ idf_component_register(
     PRIV_REQUIRES esp_mm spi_flash esp_partition fatfs sdmmc specter_crypto ${EXTRA_REQUIRES}
 )
 
+if(DEFER_ANTI_PHISHING)
+    if(NOT VENDOR_KEYS_PROFILE STREQUAL "test")
+        message(FATAL_ERROR "Deferred anti-phishing setup requires test keys")
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DEFER_ANTI_PHISHING=1)
+endif()
+
 # Relocate the loader's own segments / JMP trampoline via target linker script
 target_linker_script(${COMPONENT_LIB} INTERFACE "${TARGET_LD}")
