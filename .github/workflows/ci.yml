@@ -18,6 +18,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc g++ make
       - name: Run host tests (P4 + S3)
         run: make -C host_test test
+      - name: Test flash layouts and CLI detection
+        run: python3 -m unittest tools.test_flash_layout
 
   build-and-test:
     name: Build Payload & Bootloader (${{ matrix.target }})
@@ -46,25 +48,26 @@ jobs:
         with:
           path: bootloader
 
-      - name: Init upstream builder submodule + overlay
+      - name: Init upstream builder submodules
         run: |
           git -C bootloader submodule update --init seedsigner-micropython-builder
           cd bootloader/seedsigner-micropython-builder
           # Selective init per upstream README (app/embit non-recursive).
           git submodule update --init --recursive deps/micropython/upstream deps/seedsigner-lvgl-screens deps/cUR deps/esp-secp256k1 ports/esp32/board_common
           git submodule update --init deps/seedsigner deps/embit
-          cd ${{ github.workspace }}
-          bash bootloader/scripts/apply_builder_overlay.sh bootloader/seedsigner-micropython-builder ${{ matrix.target }}
 
       - name: Build MicroPython Payload (${{ matrix.target }})
+        run: bash bootloader/scripts/build_payload.sh ${{ matrix.target }}
+
+      - name: Verify builder sources were restored
+        if: always()
+        working-directory: bootloader/seedsigner-micropython-builder
         run: |
-          cd bootloader/seedsigner-micropython-builder
-          # Initialize submodules for frozen app (no-op if already inited)
-          git submodule update --init deps/seedsigner deps/embit
-          export SS_APP_DIR=$PWD/deps/seedsigner
-          export SS_EMBIT_DIR=$PWD/deps/embit
-          # The makefile uses docker internally
-          make docker-build-all BOARD=${{ matrix.board }} ${{ matrix.variant != '' && format('BOARD_VARIANT={0}', matrix.variant) || '' }}
+          changes=$(git status --porcelain --ignore-submodules=none)
+          if [[ -n "$changes" ]]; then
+            echo "$changes"
+            exit 1
+          fi
 
       - name: Upload MicroPython Payload (${{ matrix.target }})
         uses: actions/upload-artifact@v4

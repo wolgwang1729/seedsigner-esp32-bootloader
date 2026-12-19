@@ -10,6 +10,8 @@
 
 // --- ESP-IDF: logging ---
 #include "esp_log.h"
+#include "esp_flash.h"
+#include "esp_partition.h"
 
 // --- Specter secure app loader (specter_crypto component) ---
 #include "bl_section.h"
@@ -50,6 +52,20 @@ void app_main(void)
 #endif
 
     ESP_LOGI(TAG, "SeedSigner Stateless Loader — Target: %s", EXPECTED_PLATFORM);
+
+    // Check the chip itself, even if an image was flashed outside run.sh.
+    // esp_flash_get_size() alone can report the smaller image header size.
+    uint32_t physical_size = 0;
+    const esp_partition_t *fill = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x06, "random_fill");
+    // Fixed layout: 64 KiB for table/metadata, then a 2 MiB factory slot.
+    const uint32_t fill_start = CONFIG_PARTITION_TABLE_OFFSET + 0x10000 + 0x200000;
+    if (esp_flash_get_physical_size(NULL, &physical_size) != ESP_OK ||
+        !fill || physical_size <= fill_start || fill->address != fill_start ||
+        fill->size != physical_size - fill_start || fill->size % 4096 != 0) {
+        ESP_LOGE(TAG, "random_fill must cover the full flash tail (physical: %lu bytes). Halting.",
+                 (unsigned long)physical_size);
+        while (1) vTaskDelay(1000 / portTICK_PERIOD_MS);
+    }
 
     size_t fw_size = 0;
 

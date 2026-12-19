@@ -5,7 +5,7 @@
 # Payload : Specter-signed firmware bundle read from the SD card
 #           (/sdcard/seedsigner_esp32s3.bin or /sdcard/seedsigner_esp32p4.bin).
 # ==============================================================================
-set -uo pipefail
+set -euo pipefail
 
 log_info()    { echo -e "\033[1;34m[INFO]\033[0m $*"; }
 log_success() { echo -e "\033[1;32m[PASS]\033[0m $*"; }
@@ -13,7 +13,7 @@ log_warn()    { echo -e "\033[1;33m[WARN]\033[0m $*"; }
 log_error()   { echo -e "\033[1;31m[FAIL]\033[0m $*" >&2; }
 log_step()    { echo -e "\n\033[1;35m=== $* ===\033[0m"; }
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 BOOTLOADER_DIR="$SCRIPT_DIR"
 
 # ------------------------------------------------------------------------------
@@ -21,6 +21,7 @@ BOOTLOADER_DIR="$SCRIPT_DIR"
 # ------------------------------------------------------------------------------
 TARGET="${TARGET:-esp32p4}"
 ACTION="all"
+FLASH_SIZE=auto
 UPLOAD_FILE=""
 UPLOAD_NAME=""
 UPLOAD_BAUD="${UPLOAD_BAUD:-921600}"
@@ -28,6 +29,10 @@ NO_MONITOR=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --flash-size)
+            FLASH_SIZE="${2:?Expected auto, 8MB, 16MB or 32MB}"
+            shift 2
+            ;;
         --target|-t)
             TARGET="$2"
             shift 2
@@ -62,7 +67,7 @@ while [[ $# -gt 0 ]]; do
             fi
             ;;
         *)
-            echo "Usage: $0 [--target esp32s3|esp32p4] [--port PORT] [--no-monitor] [build|flash|monitor|all|build-uploader|upload-sd [FILE] [--name SD_NAME] [--baud BAUD]]"
+            echo "Usage: $0 [--target esp32s3|esp32p4] [--flash-size auto|8MB|16MB|32MB] [--port PORT] [--no-monitor] [build|flash|monitor|all|build-uploader|upload-sd [FILE] [--name SD_NAME] [--baud BAUD]]"
             echo ""
             echo "  upload-sd pushes a payload straight to the board's SD card over UART"
             echo "  (RAM-only uploader, no card ejection), then resets into the loader"
@@ -72,6 +77,9 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+case "$TARGET" in esp32p4|esp32s3) ;; *) log_error "Unsupported target: $TARGET"; exit 1;; esac
+case "$FLASH_SIZE" in auto|8MB|16MB|32MB) ;; *) log_error "Unsupported flash size: $FLASH_SIZE"; exit 1;; esac
 
 log_info "Selected target: \033[1;32m$TARGET\033[0m | Action: \033[1;32m$ACTION\033[0m"
 
@@ -103,7 +111,7 @@ check_virtual_efuse() {
     local cfg="$1"
     local label="$2"
     if [ -f "$cfg" ]; then
-        if grep -q "CONFIG_EFUSE_VIRTUAL=y" "$cfg"; then
+        if grep -Fxq "CONFIG_EFUSE_VIRTUAL=y" "$cfg"; then
             log_info "  - $label ($cfg): CONFIG_EFUSE_VIRTUAL=y verified."
         else
             log_error "CRITICAL SAFETY VIOLATION: CONFIG_EFUSE_VIRTUAL=y NOT set in $cfg!"
@@ -111,11 +119,51 @@ check_virtual_efuse() {
             exit 1
         fi
     else
-        log_warn "  - Config file $cfg not found, skipping check."
+        log_error "Config file $cfg not found. Build the matching loader first."
+        exit 1
     fi
 }
 check_virtual_efuse "$BOOTLOADER_DIR/sdkconfig.defaults" "Bootloader (defaults)"
-check_virtual_efuse "$BOOTLOADER_DIR/sdkconfig" "Bootloader (sdkconfig)"
+
+detect_capacity() {
+    local report detected
+    report=$(esptool.py --chip "$TARGET" --port "$PORT" flash_id) || {
+        log_error "Cannot detect flash on $PORT: $report"; exit 1
+    }
+    detected=$(sed -nE 's/^Detected flash size: ([0-9]+MB)[[:space:]]*$/\1/p' <<< "$report")
+    case "$detected" in
+        8MB|16MB|32MB) ;;
+        *) log_error "Unsupported or missing flash capacity: $report"; exit 1 ;;
+    esac
+    if [[ "$FLASH_SIZE" != auto && "$FLASH_SIZE" != "$detected" ]]; then
+        log_error "Requested $FLASH_SIZE but device has $detected. Full coverage required."
+        exit 1
+    fi
+    FLASH_SIZE="$detected"
+    log_info "Detected $FLASH_SIZE on $PORT"
+}
+
+if [[ "$ACTION" == all || "$ACTION" == flash || ( "$ACTION" == build && "$FLASH_SIZE" == auto ) ]]; then
+    detect_capacity
+fi
+BUILD_DIR="$(realpath -m "$BOOTLOADER_DIR/build/loader-$TARGET-$FLASH_SIZE")"
+LAST_FLASH="$BOOTLOADER_DIR/build/last-flashed-$TARGET"
+monitor_loader() {
+    local dir="$BUILD_DIR"
+    if [[ "$FLASH_SIZE" == auto ]]; then
+        dir="$BOOTLOADER_DIR/build"
+        if [[ -d "$LAST_FLASH" ]]; then dir="$LAST_FLASH"; fi
+    fi
+    cd "$BOOTLOADER_DIR"
+    if [[ -f "$dir/project_description.json" && -s "$dir/seedsigner_secure_loader.elf" ]] &&
+        grep -Fxq "CONFIG_IDF_TARGET=\"$TARGET\"" "$dir/sdkconfig" 2>/dev/null; then
+        idf.py -B "$(realpath "$dir")" -p "$PORT" monitor
+    else
+        log_warn "No matching loader build. Monitoring without address decoding."
+        python3 -m esp_idf_monitor --target "$TARGET" --port "$PORT" \
+            --baud "${IDF_MONITOR_BAUD:-${MONITORBAUD:-115200}}" --disable-address-decoding
+    fi
+}
 
 # ------------------------------------------------------------------------------
 # Step 1b: Build RAM-only SD uploader (no flash writes, load_ram image)
@@ -188,8 +236,8 @@ if [[ "$ACTION" == "upload-sd" ]]; then
     if [ -n "$UPLOAD_NAME" ]; then
         UP_ARGS+=(--name "$UPLOAD_NAME")
     fi
-    python3 "$BOOTLOADER_DIR/tools/sd_upload.py" "${UP_ARGS[@]}"
-    rc=$?
+    rc=0
+    python3 "$BOOTLOADER_DIR/tools/sd_upload.py" "${UP_ARGS[@]}" || rc=$?
     if [ $rc -ne 0 ]; then
         log_error "SD upload failed (exit $rc). The card was not modified."
         exit $rc
@@ -205,40 +253,39 @@ if [[ "$ACTION" == "upload-sd" ]]; then
     log_step "Reset into loader and monitor $PORT (Ctrl-] to exit)"
     esptool.py --chip "$TARGET" --port "$PORT" \
         --before default_reset --after hard_reset chip_id > /dev/null 2>&1 || true
-    cd "$BOOTLOADER_DIR" && idf.py -p "$PORT" monitor
+    monitor_loader
     exit 0
 fi
 
 # ------------------------------------------------------------------------------
 # Step 1: Set Target & Build Loader
 # ------------------------------------------------------------------------------
-if [[ "$ACTION" == "build" || "$ACTION" == "all" ]]; then
-    log_step "Step 1: Set target to $TARGET and build"
-    cd "$BOOTLOADER_DIR"
-    
-    # Check if target change is needed
-    if [ -f "sdkconfig" ]; then
-        CURRENT_TARGET=$(grep "CONFIG_IDF_TARGET=" sdkconfig | cut -d'"' -f2 || true)
-        if [ "$CURRENT_TARGET" != "$TARGET" ]; then
-            log_info "Reconfiguring target from '$CURRENT_TARGET' to '$TARGET'..."
-            idf.py set-target "$TARGET"
-        fi
-    else
-        idf.py set-target "$TARGET"
-    fi
-
-    idf.py build
-
-    BOOTLOADER_BIN="$BOOTLOADER_DIR/build/bootloader/bootloader.bin"
-    PARTITION_BIN="$BOOTLOADER_DIR/build/partition_table/partition-table.bin"
-    LOADER_BIN="$BOOTLOADER_DIR/build/seedsigner_secure_loader.bin"
-
-    for bin in "$BOOTLOADER_BIN" "$PARTITION_BIN" "$LOADER_BIN"; do
-        if [ ! -f "$bin" ] || [ ! -s "$bin" ]; then
-            log_error "Missing build artifact: $bin"
-            exit 1
-        fi
+BOOTLOADER_BIN="$BUILD_DIR/bootloader/bootloader.bin"
+PARTITION_BIN="$BUILD_DIR/partition_table/partition-table.bin"
+LOADER_BIN="$BUILD_DIR/seedsigner_secure_loader.bin"
+loader_checksums() {
+    sha256sum "$BUILD_DIR/sdkconfig" "$BUILD_DIR/partitions.csv" \
+        "$BOOTLOADER_BIN" "$PARTITION_BIN" "$LOADER_BIN"
+}
+check_config() {
+    local cfg="$BUILD_DIR/sdkconfig" setting
+    check_virtual_efuse "$cfg" "Loader"
+    for setting in "IDF_TARGET=\"$TARGET\"" "ESPTOOLPY_FLASHSIZE=\"$FLASH_SIZE\"" \
+            "PARTITION_TABLE_FILENAME=\"$BUILD_DIR/partitions.csv\"" \
+            SECURE_BOOT_V2_ENABLED=y EFUSE_VIRTUAL_KEEP_IN_FLASH=y; do
+        grep -Fxq "CONFIG_$setting" "$cfg" || { log_error "Missing $setting in $cfg"; exit 1; }
     done
+}
+if [[ "$ACTION" == "build" || "$ACTION" == "all" ]]; then
+    log_step "Step 1: Build $TARGET for $FLASH_SIZE"
+    cd "$BOOTLOADER_DIR"
+    rm -f "$BUILD_DIR/loader.sha256"
+    python3 tools/flash_layout.py "$TARGET" "$FLASH_SIZE" "$BUILD_DIR"
+    idf.py -B "$BUILD_DIR" -D "IDF_TARGET=$TARGET" -D "SDKCONFIG=$BUILD_DIR/sdkconfig" \
+        -D "SDKCONFIG_DEFAULTS=$BUILD_DIR/loader.defaults" build
+    check_config
+    loader_checksums > "$BUILD_DIR/loader.sha256.tmp"
+    mv "$BUILD_DIR/loader.sha256.tmp" "$BUILD_DIR/loader.sha256"
     log_success "Bootloader build artifacts verified for $TARGET."
 fi
 
@@ -252,9 +299,13 @@ if [[ "$ACTION" == "flash" || "$ACTION" == "all" ]]; then
         exit 1
     fi
 
-    BOOTLOADER_BIN="$BOOTLOADER_DIR/build/bootloader/bootloader.bin"
-    PARTITION_BIN="$BOOTLOADER_DIR/build/partition_table/partition-table.bin"
-    LOADER_BIN="$BOOTLOADER_DIR/build/seedsigner_secure_loader.bin"
+    # The board on this port may have changed while the loader was building.
+    if [[ "$ACTION" == all ]]; then detect_capacity; fi
+    check_config
+    if ! loader_checksums | cmp -s - "$BUILD_DIR/loader.sha256"; then
+        log_error "Missing or changed loader artifacts or checksums. Rebuild before flashing."
+        exit 1
+    fi
 
     if [ "$TARGET" == "esp32s3" ]; then
         BL_OFFSET="0x0"
@@ -275,6 +326,7 @@ if [[ "$ACTION" == "flash" || "$ACTION" == "all" ]]; then
         "$PTABLE_OFFSET" "$PARTITION_BIN" \
         "$LOADER_OFFSET" "$LOADER_BIN"
 
+    ln -sfn "$BUILD_DIR" "$LAST_FLASH"
     log_success "Flash complete for $TARGET."
     if [ "$TARGET" == "esp32s3" ]; then
         log_warn "Next: ./run.sh --target esp32s3 upload-sd seedsigner_esp32s3.bin  (no card ejection needed)"
@@ -288,7 +340,7 @@ fi
 # ------------------------------------------------------------------------------
 if [[ "$ACTION" == "monitor" || "$ACTION" == "all" ]]; then
     log_step "Step 3: Serial monitor"
-    cd "$BOOTLOADER_DIR" && idf.py -p "$PORT" monitor
+    monitor_loader
 fi
 
 exit 0

@@ -9,6 +9,13 @@ the bootloader's own convention: `common/` pieces plus per-target
 `esp32p4/` / `esp32s3/` pieces, selected with the script's TARGET argument
 (`all` default, or one target — CI passes its matrix target).
 
+For normal builds use `bash scripts/build_payload.sh esp32p4` or
+`bash scripts/build_payload.sh esp32s3`. Both keep the generated binaries
+and remove the overlay on exit. Direct use of `apply_builder_overlay.sh`
+is for inspecting or developing the overlay and leaves it applied.
+Its manual `--restore` option discards tracked edits in the builder and
+`board_common`; save any local work first.
+
 ## Common (both targets)
 
 | Path | What it is | Origin (former fork) |

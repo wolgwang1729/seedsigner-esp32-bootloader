@@ -122,8 +122,9 @@ The builder is consumed **directly from upstream**
 `seedsigner-micropython-builder` submodule of this repo — no fork. Everything
 the stateless bootloader needs that upstream doesn't have (entry shims,
 board configs, headless display guards, the `0002` MicroPython patch) lives
-in `builder_overlay/` and is applied onto the submodule by
-`scripts/apply_builder_overlay.sh`; see [`builder_overlay/README.md`](builder_overlay/README.md).
+in `builder_overlay/`. `scripts/build_payload.sh` applies the overlay for the
+duration of the Docker build and restores the sources on exit, including
+failed builds. It requires a clean builder checkout and `flock` (util-linux).
 CI does exactly this (`.github/workflows/ci.yml`, build-and-test job).
 
 ```bash
@@ -136,20 +137,12 @@ git submodule update --init --recursive deps/micropython/upstream \
 git submodule update --init deps/seedsigner deps/embit
 cd ..
 
-# 2. Apply the stateless-boot overlay (all targets, or esp32p4 / esp32s3).
-#    Idempotent; `bash scripts/apply_builder_overlay.sh --restore` undoes it.
-bash scripts/apply_builder_overlay.sh seedsigner-micropython-builder all
-
-# 3. Build (Docker; run from inside the builder dir)
-cd seedsigner-micropython-builder
-export SS_APP_DIR=$PWD/deps/seedsigner SS_EMBIT_DIR=$PWD/deps/embit
-
-# ESP32-P4 — BOARD_VARIANT=PRE_REV3 is required: upstream defaults to rev3.x
-# silicon, these boards are rev1.3:
-make docker-build-all BOARD=WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_43 BOARD_VARIANT=PRE_REV3
+# 2. Build one target from the bootloader repository root:
+# ESP32-P4 (PRE_REV3 for rev1.3 silicon)
+bash scripts/build_payload.sh esp32p4
 
 # ESP32-S3 (no variants):
-make docker-build-all BOARD=WAVESHARE_ESP32_S3_TOUCH_LCD_35B
+bash scripts/build_payload.sh esp32s3
 ```
 
 The raw firmware lands at
@@ -201,10 +194,10 @@ See [`uploader/README.md`](uploader/README.md).
 ## Flashing
 
 ```bash
-# ESP32-S3 (default target):
+# ESP32-S3:
 bash run.sh --target esp32s3
 
-# ESP32-P4:
+# ESP32-P4 (default target):
 bash run.sh --target esp32p4
 ```
 
@@ -214,6 +207,59 @@ Default port is `/dev/ttyACM0`; override with `ESPPORT=...`. Wait for the
 anti-phishing words and the MicroPython REPL prompt (`>>>`).
 
 To flash without rebuilding: `bash run.sh --target <target> flash`
+
+`monitor` and `upload-sd` use the last flashed build for the target when
+available. An explicit `--flash-size` selects that size's build instead.
+Without a matching local build, the serial monitor runs without address
+decoding (115200 baud by default; override with `IDF_MONITOR_BAUD`).
+
+### Flash capacity and anti-phishing coverage
+
+`run.sh` defaults to `--flash-size auto`. It reads the attached chip's capacity
+with `esptool.py flash_id` **before building and signing**. Supported sizes are
+`8MB`, `16MB` and `32MB`. Specify a size for an offline build:
+
+```bash
+bash run.sh --target esp32p4 --flash-size 32MB build
+bash run.sh --target esp32p4 --flash-size 32MB flash
+```
+
+`flash` and `all` always check the physical capacity, even with an explicit
+size. `all` checks again after building in case the board changed.
+Detection failure, unsupported sizes and mismatches in either direction
+stop the operation. `flash` requires a successful matching `run.sh` build.
+It checks the build's local checksums for stale or mixed files and preserves
+the signed image header. `upload-sd` does not change the flash layout.
+
+Each target and size has its own `build/loader-<target>-<size>/` directory,
+including `loader.defaults`, `sdkconfig`, `partitions.csv` and the binaries.
+These builds use the repository defaults, independently of the root `sdkconfig`
+and CMake cache. Set `VENDOR_KEYS_PROFILE` before configuring a fresh directory
+if using a non-default key profile. Direct `idf.py` builds still default to
+the checked-in 8 MiB layout.
+
+Fixed partitions keep their offsets. `random_fill` spans every byte after
+the factory slot through the end of physical flash (P4: from `0x230000`;
+S3: from `0x220000`). The loader checks the physical end at startup and
+halts on a layout mismatch. The proof covers this tail, not reserved regions
+or unused space *inside* the factory slot. On a 32 MiB P4 the tail is
+29.8125 MiB; allow several minutes for first provisioning. Each boot hashes
+the entire tail. Virtual eFuses remain for development only.
+
+**Migrating a previously provisioned board:** Changing the size invalidates
+the stored proof. The loader never accepts a mismatched hash automatically.
+Only for an intentional resize on a trusted board, remove the SD card, flash
+the matching new loader, then reset the old proof sector once. For the P4
+layout in this repository:
+
+```bash
+esptool.py --chip esp32p4 --port /dev/ttyACM0 erase_region 0x21000 0x1000
+```
+
+The S3 proof sector is at `0x11000`. This destroys the old proof. Power off,
+reinsert the signed SD card and boot with stable power. Provisioning overwrites
+the entire expanded tail, including any data previously stored there, and
+generates new words. Never reset the proof to silence an unexplained tamper alert.
 
 ## Emulator test — full boot chain, no hardware (`tools/emu/`)
 
