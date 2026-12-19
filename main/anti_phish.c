@@ -41,7 +41,8 @@ void derive_bip39_words(const uint8_t hash[32], char words[4][12]) {
     }
 }
 
-esp_err_t provision_flash_fill(void) {
+esp_err_t provision_flash_fill(bool defer_setup, bool *deferred) {
+    *deferred = false;
     const esp_partition_t *nvs_part = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, 0x99, NVS_PARTITION_LABEL);
     if (!nvs_part) {
@@ -54,6 +55,17 @@ esp_err_t provision_flash_fill(void) {
     if (err != ESP_OK) return err;
     if (state.magic == AP_MAGIC) {
         return ESP_OK;  // already provisioned
+    }
+
+    if (defer_setup) {
+        anti_phish_state_t erased;
+        memset(&erased, 0xff, sizeof(erased));
+        if (memcmp(&state, &erased, sizeof(state)) != 0) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        ESP_LOGW(TAG, "TEST ONLY: anti-phishing setup deferred; no proof available.");
+        *deferred = true;
+        return ESP_OK;
     }
 
     const esp_partition_t *part = esp_partition_find_first(

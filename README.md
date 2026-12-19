@@ -213,6 +213,29 @@ available. An explicit `--flash-size` selects that size's build instead.
 Without a matching local build, the serial monitor runs without address
 decoding (115200 baud by default; override with `IDF_MONITOR_BAUD`).
 
+### Testing before anti-phishing setup
+
+On a fresh development board, defer the initial flash fill while testing a
+signed payload. This is useful on 32 MiB boards where setup takes several
+minutes. Use test keys and test data only.
+
+```bash
+# Build, flash and monitor. Repeat payload tests with upload-sd as usual.
+bash run.sh --target esp32p4 --defer-anti-phishing
+
+# When ready, flash the normal loader and wait for the four proof words.
+bash run.sh --target esp32p4
+```
+
+The test loader warns on each boot with an erased proof record and leaves
+`nvs` and `random_fill` untouched. It still verifies existing proofs and
+halts on malformed records. Flash capacity and payload signature checks
+remain active. Resetting or uploading a new payload keeps the installed
+loader. After normal setup, subsequent boots verify the same proof.
+
+For separate `build` and `flash` commands, pass `--defer-anti-phishing` to
+both. Test builds use a separate directory with a `-deferred` suffix.
+
 ### Flash capacity and anti-phishing coverage
 
 `run.sh` defaults to `--flash-size auto`. It reads the attached chip's capacity

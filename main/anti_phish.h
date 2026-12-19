@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -7,9 +8,10 @@
 
 /**
  * @brief Fill the random_fill partition with TRNG data and store its hash in NVS.
- *        If already provisioned, does nothing.
+ *        If already provisioned, does nothing. With defer_setup, leave an
+ *        erased record untouched and report that no proof is available.
  */
-esp_err_t provision_flash_fill(void);
+esp_err_t provision_flash_fill(bool defer_setup, bool *deferred);
 
 /**
  * @brief Verify the SHA-256 hash of the random_fill partition against NVS,

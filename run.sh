@@ -22,6 +22,8 @@ BOOTLOADER_DIR="$SCRIPT_DIR"
 TARGET="${TARGET:-esp32p4}"
 ACTION="all"
 FLASH_SIZE=auto
+DEFER_AP=OFF
+BUILD_SUFFIX=""
 UPLOAD_FILE=""
 UPLOAD_NAME=""
 UPLOAD_BAUD="${UPLOAD_BAUD:-921600}"
@@ -29,6 +31,11 @@ NO_MONITOR=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --defer-anti-phishing)
+            DEFER_AP=ON
+            BUILD_SUFFIX="-deferred"
+            shift
+            ;;
         --flash-size)
             FLASH_SIZE="${2:?Expected auto, 8MB, 16MB or 32MB}"
             shift 2
@@ -67,7 +74,8 @@ while [[ $# -gt 0 ]]; do
             fi
             ;;
         *)
-            echo "Usage: $0 [--target esp32s3|esp32p4] [--flash-size auto|8MB|16MB|32MB] [--port PORT] [--no-monitor] [build|flash|monitor|all|build-uploader|upload-sd [FILE] [--name SD_NAME] [--baud BAUD]]"
+            echo "Usage: $0 [--target esp32s3|esp32p4] [--flash-size auto|8MB|16MB|32MB] [--defer-anti-phishing] [--port PORT] [--no-monitor] [build|flash|monitor|all|build-uploader|upload-sd [FILE] [--name SD_NAME] [--baud BAUD]]"
+            echo "  --defer-anti-phishing: test only, defer initial setup (build, flash, all)"
             echo ""
             echo "  upload-sd pushes a payload straight to the board's SD card over UART"
             echo "  (RAM-only uploader, no card ejection), then resets into the loader"
@@ -80,6 +88,16 @@ done
 
 case "$TARGET" in esp32p4|esp32s3) ;; *) log_error "Unsupported target: $TARGET"; exit 1;; esac
 case "$FLASH_SIZE" in auto|8MB|16MB|32MB) ;; *) log_error "Unsupported flash size: $FLASH_SIZE"; exit 1;; esac
+if [[ "$DEFER_AP" == ON ]]; then
+    case "$ACTION" in
+        build|flash|all) ;;
+        *) log_error "--defer-anti-phishing requires build, flash or all"; exit 1 ;;
+    esac
+    if [[ "${VENDOR_KEYS_PROFILE:-test}" != test ]]; then
+        log_error "Deferred anti-phishing setup requires test keys"; exit 1
+    fi
+    log_warn "TEST ONLY: initial anti-phishing setup deferred until a normal loader is flashed."
+fi
 
 log_info "Selected target: \033[1;32m$TARGET\033[0m | Action: \033[1;32m$ACTION\033[0m"
 
@@ -146,7 +164,7 @@ detect_capacity() {
 if [[ "$ACTION" == all || "$ACTION" == flash || ( "$ACTION" == build && "$FLASH_SIZE" == auto ) ]]; then
     detect_capacity
 fi
-BUILD_DIR="$(realpath -m "$BOOTLOADER_DIR/build/loader-$TARGET-$FLASH_SIZE")"
+BUILD_DIR="$(realpath -m "$BOOTLOADER_DIR/build/loader-$TARGET-$FLASH_SIZE$BUILD_SUFFIX")"
 LAST_FLASH="$BOOTLOADER_DIR/build/last-flashed-$TARGET"
 monitor_loader() {
     local dir="$BUILD_DIR"
@@ -282,7 +300,7 @@ if [[ "$ACTION" == "build" || "$ACTION" == "all" ]]; then
     rm -f "$BUILD_DIR/loader.sha256"
     python3 tools/flash_layout.py "$TARGET" "$FLASH_SIZE" "$BUILD_DIR"
     idf.py -B "$BUILD_DIR" -D "IDF_TARGET=$TARGET" -D "SDKCONFIG=$BUILD_DIR/sdkconfig" \
-        -D "SDKCONFIG_DEFAULTS=$BUILD_DIR/loader.defaults" build
+        -D "SDKCONFIG_DEFAULTS=$BUILD_DIR/loader.defaults" -D "DEFER_ANTI_PHISHING=$DEFER_AP" build
     check_config
     loader_checksums > "$BUILD_DIR/loader.sha256.tmp"
     mv "$BUILD_DIR/loader.sha256.tmp" "$BUILD_DIR/loader.sha256"
