@@ -42,11 +42,10 @@ for a ~$100 consumer device.
 
 ## 2. The attack surface
 
-Everything in flash is Layer-1 signed. The `random_fill` partition is unseeded
-TRNG data that cannot be precomputed. JTAG is a production eFuse question. The
-only surface where the attacker holds all the bytes is the SD card bundle. Every
-scenario below revolves around that bundle, the signatures, and the physical
-tricks that try to sidestep both.
+Layer 1 authenticates the loader image. The loader separately checks the
+`random_fill` partition against a digest stored in writable flash. The
+[partition table](bootloader_explanation.md#9-partition-table) describes
+the boundaries of that check. JTAG access depends on production eFuse settings.
 
 ---
 
@@ -65,15 +64,16 @@ without realising anything is wrong.
 
 ![Naive secret stashing - without flash fill, empty flash accepts arbitrary writes](../assets/naive_secret_stashing.png)
 
-The flash-fill partition exists to remove this assumption. The ~6.8 MB
-`random_fill` region is TRNG-filled on first boot. There are no empty sectors
-to stash anything in.
+On first provisioning, the loader fills the flash after the factory slot
+with random data, starting at `0x230000` on P4 or `0x220000` on S3.
+The digest covers that entire region through the end of physical flash.
+Reserved regions and unused space inside the factory slot remain outside
+this check.
 
 ### A2. Hiding a stolen seed when flash fill is active
 
-Now the attacker has a harder problem. To write anything to flash, they must
-first erase a sector - flash physics demands it. That erase destroys the TRNG
-bytes, so the next boot's SHA-256 hash differs from the stored digest.
+Changes to `random_fill` cause a digest mismatch on the next boot if the
+stored digest remains intact.
 
 During the attack boot, the malicious firmware can fake the display and show
 the original words ("abandon also" in the diagram) while silently writing the
@@ -84,8 +84,8 @@ compromised. In the current implementation this detection is pushed even
 earlier: the bootloader itself catches the hash mismatch, prints
 `FLASH TAMPERED! Hash mismatch detected.`, and halts before any firmware runs.
 
-This was verified on the real board two ways. A single-byte flip at `0x132000`
-(the start of `random_fill`) triggered the tamper halt. Separately, flipping
+Two hardware tests used an earlier P4 layout. A single-byte flip at `0x132000`
+(then the start of `random_fill`, now inside `factory`) triggered the tamper halt. Separately, flipping
 `state.hash[0]` in the NVS blob at `0x21004` also triggered it. Both paths
 work.
 
@@ -110,8 +110,9 @@ roughly 84 seconds. The attack succeeded.
 
 ![Brute-force hash collision - the collision-search loop over the flash-fill region](../assets/secret_stashing_with_flash_fill_and_brute_force.png)
 
-The current implementation closes this. The partition is now ~6.8 MB and the
-check uses 4 words (2⁴⁴ combinations). The math shifts from seconds to years:
+The current implementation displays four words. The following historical
+measurements used the earlier ~6.8 MB layout. See the partition table for
+current sizes.
 
 - **Naive full-region rehash** (re-hashing all ~6.8 MB per candidate): 149 ms
   per try. At 2⁴⁴ tries for 4 words, that is ~83 million years. Not tractable.
@@ -340,7 +341,8 @@ bounds-check gap (A8) - the read happens, but the chain still halts because the
 hash does not match.
 
 **Anti-phishing - tampered `random_fill` (T11).** One byte was flipped at
-`0x132000` via `esptool`. The loader printed `FLASH TAMPERED! Hash mismatch
+`0x132000` via `esptool` on the old P4 layout. This address is now inside
+the factory slot. The loader printed `FLASH TAMPERED! Hash mismatch
 detected.` and halted.
 
 **Anti-phishing - tampered NVS digest (T12).** `state.hash[0]` was flipped at
@@ -352,7 +354,7 @@ derived a new set of four words. This confirms the provisioning path is
 repeatable and that erasing the state is detectable (the words change).
 
 **Brute-force benchmark (T14).** Run host-side. Measured the exact SHA-256 cost
-over the real ~6.8 MB partition. The numbers are in A3.
+over the former ~6.8 MB partition. The numbers are in A3.
 
 **Dev-key forgery (T16).** A bundle signed with the dev/test
 `keys/local/payload_signing_key.pem` was verified host-side. It passed every check:

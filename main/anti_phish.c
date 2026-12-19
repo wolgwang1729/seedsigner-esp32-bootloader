@@ -50,7 +50,8 @@ esp_err_t provision_flash_fill(void) {
     }
 
     anti_phish_state_t state;
-    esp_partition_read(nvs_part, 0, &state, sizeof(state));
+    esp_err_t err = esp_partition_read(nvs_part, 0, &state, sizeof(state));
+    if (err != ESP_OK) return err;
     if (state.magic == AP_MAGIC) {
         return ESP_OK;  // already provisioned
     }
@@ -63,7 +64,7 @@ esp_err_t provision_flash_fill(void) {
     }
 
     ESP_LOGI(TAG, "Erasing %lu bytes at 0x%08lx...", part->size, part->address);
-    esp_err_t err = esp_partition_erase_range(part, 0, part->size);
+    err = esp_partition_erase_range(part, 0, part->size);
     if (err != ESP_OK) return err;
 
     uint8_t buf[FILL_CHUNK_SIZE];
@@ -85,14 +86,17 @@ esp_err_t provision_flash_fill(void) {
             ESP_LOGI(TAG, "Hashing %zu / %zu bytes...", off, part->size);
             vTaskDelay(1); // yield to IDLE task
         }
-        esp_partition_read(part, off, buf, FILL_CHUNK_SIZE);
+        err = esp_partition_read(part, off, buf, FILL_CHUNK_SIZE);
+        if (err != ESP_OK) return err;
         sha256_Update(&ctx, buf, FILL_CHUNK_SIZE);
     }
     sha256_Final(&ctx, state.hash);
 
     state.magic = AP_MAGIC;
-    esp_partition_erase_range(nvs_part, 0, 4096);
-    esp_partition_write(nvs_part, 0, &state, sizeof(state));
+    err = esp_partition_erase_range(nvs_part, 0, 4096);
+    if (err != ESP_OK) return err;
+    err = esp_partition_write(nvs_part, 0, &state, sizeof(state));
+    if (err != ESP_OK) return err;
 
     ESP_LOGI(TAG, "Flash fill provisioned. Hash stored.");
     return ESP_OK;
@@ -104,7 +108,8 @@ esp_err_t verify_anti_phishing_proof(char words[BIP39_WORD_COUNT][12]) {
     if (!nvs_part) return ESP_ERR_NOT_FOUND;
 
     anti_phish_state_t state;
-    esp_partition_read(nvs_part, 0, &state, sizeof(state));
+    esp_err_t err = esp_partition_read(nvs_part, 0, &state, sizeof(state));
+    if (err != ESP_OK) return err;
     if (state.magic != AP_MAGIC) {
         ESP_LOGE(TAG, "Not provisioned during verification");
         return ESP_ERR_INVALID_STATE;
@@ -123,7 +128,8 @@ esp_err_t verify_anti_phishing_proof(char words[BIP39_WORD_COUNT][12]) {
             ESP_LOGI(TAG, "Verifying hash %zu / %zu bytes...", off, part->size);
             vTaskDelay(1); // yield to IDLE task
         }
-        esp_partition_read(part, off, buf, FILL_CHUNK_SIZE);
+        err = esp_partition_read(part, off, buf, FILL_CHUNK_SIZE);
+        if (err != ESP_OK) return err;
         sha256_Update(&ctx, buf, FILL_CHUNK_SIZE);
     }
     sha256_Final(&ctx, current_hash);

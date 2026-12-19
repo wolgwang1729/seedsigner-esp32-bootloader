@@ -18,6 +18,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc g++ make
       - name: Run host tests (P4 + S3)
         run: make -C host_test test
+      - name: Test flash layouts and CLI detection
+        run: python3 -m unittest tools.test_flash_layout
 
   build-and-test:
     name: Build Payload & Bootloader (${{ matrix.target }})

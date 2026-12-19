@@ -270,8 +270,8 @@ section (256-byte `bl_section_t` header + the raw ESP32 image) followed by a
 
 The anti-phishing module is a human-facing tamper check. It works as follows:
 
-**Provisioning** (`provision_flash_fill()`): On first boot, a large partition
-(`random_fill`, ~6.8 MB) is filled with TRNG random data. Its SHA-256 hash is
+**Provisioning** (`provision_flash_fill()`): On first boot, the loader fills
+`random_fill` with random data through the end of flash. Its SHA-256 hash is
 computed and stored in a small `nvs` partition (custom subtype `0x99`) alongside
 an `AP_MAGIC` marker (`0x41504F4B`). This is a one-time operation; subsequent
 boots skip it when the magic is already present.
@@ -517,18 +517,21 @@ Several non-obvious configuration settings exist for specific reasons:
 ## 9. Partition table
 
 ```
-Name          Type  Subtype  Offset     Size
-nvs           data  0x99     0x21000    0xC000
-otadata       data  ota      0x2D000    0x2000
-phy_init      data  phy      0x2F000    0x1000
-factory       app   factory  0x30000    0x100000
-efuse         data  0x05     0x130000   0x2000
-random_fill   data  0x06     0x132000   0x6CE000
+Name          Type  Subtype  P4 offset  S3 offset  Size
+nvs           data  0x99     0x21000    0x11000    0x6000
+phy_init      data  phy      0x27000    0x17000    0x1000
+efuse         data  0x05     0x28000    0x18000    0x2000
+factory       app   factory  0x30000    0x20000    0x200000
+random_fill   data  0x06     0x230000   0x220000   flash capacity minus offset
 ```
 
 - **`nvs`** (subtype `0x99`): Stores the anti-phishing state (`anti_phish_state_t`: magic + SHA-256 hash). Uses a custom subtype rather than the standard NVS subtype because the anti-phishing module writes raw structures directly, not NVS key-value pairs.
 - **`efuse`**: Stores virtual eFuse state across reboots (`CONFIG_EFUSE_VIRTUAL_KEEP_IN_FLASH`).
-- **`random_fill`** (~6.8 MB): Filled with TRNG random data on first boot for the anti-phishing proof. Every byte of the 8 MB flash is accounted for.
+- **`random_fill`**: `run.sh` generates the size for 8, 16 or 32 MiB flash.
+  Before mounting the SD card, the loader checks that this partition starts
+  immediately after the fixed factory slot and ends at the physical flash
+  boundary. A mismatch halts boot. The proof excludes all earlier regions,
+  including unused space in the factory slot.
 
 ---
 
