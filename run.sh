@@ -21,6 +21,7 @@ BOOTLOADER_DIR="$SCRIPT_DIR"
 # ------------------------------------------------------------------------------
 TARGET="${TARGET:-esp32p4}"
 ACTION="all"
+UI=""
 FLASH_SIZE=auto
 DEFER_AP=OFF
 BUILD_SUFFIX=""
@@ -35,6 +36,10 @@ while [[ $# -gt 0 ]]; do
             DEFER_AP=ON
             BUILD_SUFFIX="-deferred"
             shift
+            ;;
+        --ui)
+            UI="${2:?Expected default or constrained}"
+            shift 2
             ;;
         --flash-size)
             FLASH_SIZE="${2:?Expected auto, 8MB, 16MB or 32MB}"
@@ -64,7 +69,7 @@ while [[ $# -gt 0 ]]; do
             TARGET="$1"
             shift
             ;;
-        build|flash|monitor|all|build-uploader|upload-sd)
+        build|flash|monitor|all|build-uploader|upload-sd|deploy)
             ACTION="$1"
             shift
             # upload-sd consumes an optional file argument: ./run.sh upload-sd <file>
@@ -74,6 +79,7 @@ while [[ $# -gt 0 ]]; do
             fi
             ;;
         *)
+            echo "Usage: $0 --target esp32p4 --ui constrained [--port PORT] deploy"
             echo "Usage: $0 [--target esp32s3|esp32p4] [--flash-size auto|8MB|16MB|32MB] [--defer-anti-phishing] [--port PORT] [--no-monitor] [build|flash|monitor|all|build-uploader|upload-sd [FILE] [--name SD_NAME] [--baud BAUD]]"
             echo "  --defer-anti-phishing: test only, defer initial setup (build, flash, all)"
             echo ""
@@ -87,6 +93,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$TARGET" in esp32p4|esp32s3) ;; *) log_error "Unsupported target: $TARGET"; exit 1;; esac
+if [[ -n $UI && $ACTION != deploy ]]; then
+    log_error "--ui requires deploy (payload only)."
+    exit 2
+fi
+if [[ $ACTION == deploy && -n $UPLOAD_NAME ]]; then
+    log_error "deploy uses the loader's fixed SD filename; --name is for upload-sd."
+    exit 2
+fi
 case "$FLASH_SIZE" in auto|8MB|16MB|32MB) ;; *) log_error "Unsupported flash size: $FLASH_SIZE"; exit 1;; esac
 if [[ "$DEFER_AP" == ON ]]; then
     case "$ACTION" in
@@ -232,7 +246,12 @@ fi
 # ------------------------------------------------------------------------------
 # Step 1c: Push a file to the SD card over UART (no ejection)
 # ------------------------------------------------------------------------------
-if [[ "$ACTION" == "upload-sd" ]]; then
+if [[ $ACTION == deploy ]]; then
+    log_step "Build and sign $TARGET payload (${UI:-default})"
+    bash "$SCRIPT_DIR/scripts/build_payload.sh" "$TARGET" --ui "${UI:-default}" --sign
+    UPLOAD_FILE="$BOOTLOADER_DIR/seedsigner_${TARGET}.bin"
+fi
+if [[ "$ACTION" == "upload-sd" || $ACTION == deploy ]]; then
     if [ -z "$UPLOAD_FILE" ]; then
         # Default to the conventional signed payload for the target.
         UPLOAD_FILE="$BOOTLOADER_DIR/seedsigner_${TARGET}.bin"
@@ -261,6 +280,13 @@ if [[ "$ACTION" == "upload-sd" ]]; then
         exit $rc
     fi
     log_success "SD upload complete."
+    if [[ $ACTION == deploy && ( $UI == constrained || $NO_MONITOR == 1 ) ]]; then
+        log_step "Reset into the flashed loader"
+        esptool.py --chip "$TARGET" --port "$PORT" \
+            --before default_reset --after hard_reset chip_id ||
+            log_warn "Automatic reset failed. Press RESET to boot the new payload."
+        exit 0
+    fi
     if [ "$NO_MONITOR" = "1" ]; then
         log_info "Skipping monitor (--no-monitor). Reset the board to boot the new payload."
         exit 0

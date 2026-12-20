@@ -10,6 +10,8 @@
 #include "soc/timer_periph.h"
 #include "esp_rom_sys.h"
 #include "esp_heap_caps.h"
+#include "esp_heap_caps_init.h"
+#include "hal/mmu_ll.h"
 #include "hal/wdt_hal.h"
 #include "esp_intr_alloc.h"
 #include "soc/uart_periph.h"
@@ -182,11 +184,35 @@ void IRAM_ATTR __attribute__((noinline)) __wrap_call_start_cpu0(void) {
         p++;
     }
 
-    esp_rom_printf("Manually adding PSRAM to heap...\r\n");
-    extern esp_err_t heap_caps_add_region_with_caps(const uint32_t caps[], intptr_t start, intptr_t end);
-    uint32_t byte_aligned_caps[] = {MALLOC_CAP_SPIRAM | MALLOC_CAP_DEFAULT, 0, MALLOC_CAP_8BIT | MALLOC_CAP_32BIT | MALLOC_CAP_SIMD};
-    // Skip the first 8MB to protect .text, .rodata, and .bss.
-    heap_caps_add_region_with_caps(byte_aligned_caps, 0x48800000, 0x4A000000);
+    // The loader remaps low virtual pages onto the staged image. Their
+    // physical backing can extend past 8 MiB, so exclude its aliases too.
+    // Only use the contiguous identity-mapped tail of the P4's 32 MiB.
+    const uint32_t page_count = (32u << 20) / SOC_MMU_PAGE_SIZE;
+    uint32_t first = (8u << 20) / SOC_MMU_PAGE_SIZE;
+    for (uint32_t i = 0; i < page_count; ++i) {
+        uint32_t entry = mmu_ll_read_entry(MMU_LL_PSRAM_MMU_ID, i);
+        uint32_t phys = entry & SOC_MMU_PSRAM_VALID_VAL_MASK;
+        if (!(entry & SOC_MMU_PSRAM_VALID)) {
+            if (i >= first) first = i + 1;
+        } else if (phys != i) {
+            if (i >= first) first = i + 1;
+            if (phys >= first) first = phys + 1;
+        }
+    }
+    const uint32_t start = SOC_MMU_PSRAM_VADDR_BASE + first * SOC_MMU_PAGE_SIZE;
+    const uint32_t end = SOC_MMU_PSRAM_VADDR_BASE + page_count * SOC_MMU_PAGE_SIZE;
+    const uint32_t caps[] = {MALLOC_CAP_SPIRAM | MALLOC_CAP_DEFAULT, 0,
+                             MALLOC_CAP_8BIT | MALLOC_CAP_32BIT | MALLOC_CAP_SIMD};
+    if (start >= end || heap_caps_add_region_with_caps(caps, start, end) != ESP_OK) {
+        esp_rom_printf("Cannot register PSRAM heap at 0x%x\r\n", (unsigned)start);
+        while (1);
+    }
+    // Normal IDF startup enables external malloc after PSRAM initialization.
+    // The shim inherits PSRAM from the loader and skips that initialization.
+    // MicroPython uses malloc for both the initial GC heap and split heaps.
+    heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
+    esp_rom_printf("PSRAM heap 0x%x..0x%x, external malloc enabled\r\n",
+                   (unsigned)start, (unsigned)end);
 
     /* Install the app's CLIC vector tables.
      *

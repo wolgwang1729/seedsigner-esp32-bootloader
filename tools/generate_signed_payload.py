@@ -64,6 +64,8 @@ def main():
     parser.add_argument("--version", type=int, default=1, help="Firmware version (default: 1)")
     parser.add_argument("--key", default=None, help="Path to PEM payload signing key")
     parser.add_argument("--profile", default=None, help="Keys profile (test|production)")
+    parser.add_argument("--require-key-match", action="store_true",
+                        help="Fail if the selected vendor profile does not contain this key")
 
     args = parser.parse_args()
 
@@ -85,11 +87,15 @@ def main():
     keys_file = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "keys", profile, "vendor_keys.c"
     )
+    if args.require_key_match and not os.path.isfile(keys_file):
+        sys.exit(f"Missing vendor keys: {keys_file}")
     if os.path.exists(keys_file):
         c_expected = ", ".join(f"0x{b:02x}" for b in pub_bytes)
         with open(keys_file) as f:
             compiled = f.read()
         if c_expected not in compiled:
+            if args.require_key_match:
+                sys.exit(f"Signing key does not match {keys_file}; refusing to sign.")
             print(
                 f"WARNING: signing key does NOT match keys/{profile}/vendor_keys.c "
                 f"compiled into the loader. Regenerate the key file with "
