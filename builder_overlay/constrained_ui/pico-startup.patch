@@ -1,0 +1,30 @@
+diff --git a/ports/esp32/display_manager/display_manager.cpp b/ports/esp32/display_manager/display_manager.cpp
+--- a/ports/esp32/display_manager/display_manager.cpp
++++ b/ports/esp32/display_manager/display_manager.cpp
+@@ -175,6 +175,6 @@
+ extern "C" void seedsigner_board_startup(void)
+ {
+     boardctrl_startup();
+-    init();
+-
++    // Pico: leave the display bus and GPIOs for the MicroPython OLED driver.
++
+     /* Power the SD card's VDD rail so MicroPython's machine.SDCard can enumerate
+@@ -187,17 +187,2 @@
+     sd_power_on();
+-
+-    /* First visible frame: the centered SeedSigner boot logo on black, rendered
+-     * BEFORE the backlight comes on so power-up feels instant (no flash of LVGL's
+-     * default white, no waiting on MicroPython/app startup). Reuses the canonical
+-     * opening_splash_screen in boot_logo_only mode, so the logo lands exactly where
+-     * the app's OpeningSplash later animates from — a seamless boot->splash handoff
+-     * (opening_splash_screen relies on "the held C-boot logo is already there"). This
+-     * fully replaces the earlier black / "device ready" frame. run_screen takes
+-     * the LVGL lock and swallows exceptions. */
+-    if (lvgl_disp) {
+-        run_screen(opening_splash_screen, (void *)"{\"boot_logo_only\": true}");
+-    }
+-    /* Give LVGL time to flush the boot-logo frame before the backlight turns on. */
+-    vTaskDelay(pdMS_TO_TICKS(100));
+-    board_backlight_set(100);
+ }

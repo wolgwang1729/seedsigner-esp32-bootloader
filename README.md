@@ -149,6 +149,46 @@ The raw firmware lands at
 `seedsigner-micropython-builder/build/<BOARD>/micropython.bin` (P4 with the
 variant: `build/<BOARD>-PRE_REV3/micropython.bin`).
 
+### ESP32-P4-Pico-M: SSD1306 and six buttons
+
+After the builder setup above, initialize the optional runner pinned to
+[PR #25](https://github.com/aphrodoe/seedsigner-constrained-ui-runner/pull/25).
+Only its committed Python sources are staged. Local edits to the runner do
+not enter a signed build. Use the same ESP-IDF v5.5 environment and signing
+key as the loader.
+
+```bash
+git submodule update --init seedsigner-constrained-ui-runner
+
+# Build only (same PRE_REV3 output path as the standard P4 build):
+bash scripts/build_payload.sh esp32p4 --ui constrained
+
+# Or build, sign, upload to the inserted FAT32 card and reset:
+./run.sh --target esp32p4 --ui constrained --port /dev/ttyACM0 deploy
+```
+
+`deploy` requires an already flashed compatible stateless loader. It replaces
+`seedsigner_esp32p4.bin` locally and on the card. It never flashes the loader
+or generates keys. For manual SD copying, add `--sign` to the build-only
+command. Signing in these flows stops if the key does not match the selected
+vendor profile (default `test`).
+
+The frozen `main.py` starts SeedSigner without a filesystem `config.json`.
+Connect the SSD1306 (128×64, 0x3C, header below the display) to 3V3, GND,
+SDA GPIO7 and SCL GPIO8. The `P4_PICO` profile uses 100 kHz I²C, 180°
+rotation and active-low switches to GND:
+
+| Back | Left | Enter | Right | Up | Down |
+|---|---|---|---|---|---|
+| GPIO16 | GPIO6 | GPIO15 | GPIO14 | GPIO4 | GPIO5 |
+
+Constrained deployment skips the serial monitor. The OLED and buttons handle
+the application UI. UART remains available for transfer, diagnostics, the
+loader's anti-phishing proof and the MicroPython REPL. This option only
+affects the P4 payload; omitting `--ui` preserves the standard build.
+
+Run `python3 -B host_test/test_pico_ui.py` to check startup with simulated hardware.
+
 ## Signing the payload bundle
 
 ```bash

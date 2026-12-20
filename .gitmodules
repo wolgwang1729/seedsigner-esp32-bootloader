@@ -1,3 +1,6 @@
 [submodule "seedsigner-micropython-builder"]
 	path = seedsigner-micropython-builder
 	url = https://github.com/kdmukai/seedsigner-micropython-builder.git
+[submodule "seedsigner-constrained-ui-runner"]
+	path = seedsigner-constrained-ui-runner
+	url = https://github.com/wolgwang1729/seedsigner-constrained-ui-runner.git
